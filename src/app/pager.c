@@ -13,7 +13,7 @@
  *   a while between reads: armed on one 500 ms slice, read and disabled on the next.
  * - CTC1 matches within +/-1.05%: under half a QC2 grid step (1.377%), five times the detector's own error.
  *
- * Armed: the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 500 ms between the two
+ * Armed: the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 375 ms between the two
  * frequencies of the page shown (LIVE: Ln FIRE and Ga FIRE; TEST: MURS 2 and MURS 3) and polling REG_68 from 200 ms
  * into each dwell. A tone A match parks it on that frequency for tone B. A page: the alert beeps play on the MCU's DAC
  * (RADIO_Beep's hook; the BK4819 is not touched), then gVfo is lent the paged frequency and the radio given back to
@@ -67,9 +67,9 @@ static const Pair_t PAGES[2][2] = {
 static const char *const PAGE_NAME[2] = { "LIVE", "TEST" };
 
 #define POLL_MS     250u            /* parked on one frequency (tone B) */
-#define DWELL_MS    500u            /* hopping: this long on each frequency; tone A is 1 s, so it meets a dwell */
+#define DWELL_MS    375u            /* hopping: this long on each; tests/pager_hop_host.py picked it (1 s tone A) */
 #define SETTLE_MS   200u            /* then polled every HOP_POLL_MS from here to the hop: REG_68 settles in ~200 ms */
-#define HOP_POLL_MS 100u
+#define HOP_POLL_MS 50u 
 #define SEL_MS      500u
 #define B_WINDOW_MS 4500u              /* tone A is caught part way through 1 s, tone B runs 3 s */
 #define BEEPS       6u                 /* the wake-up: six beeps, two groups of three */
@@ -83,7 +83,7 @@ enum { S_OFF, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };
 static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
 static const SerialFeature_t *s_se;
 static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side, s_meas_side;
-static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent;
+static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only;
 static uint16_t s_meas;                /* last reading, 0.1 Hz, on s_meas_side */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
@@ -190,6 +190,7 @@ static void vfo_back(void)
 		return;
 	gVfo.freq = s_keep_freq;
 	gVfo.rx_tone = s_keep_tone;
+	gVfo.rx_only = s_keep_rx_only;
 	s_vfo_lent = false;
 }
 
@@ -344,7 +345,7 @@ static void poll_ctc(void)
 	uint16_t meas = to_dhz(raw);
 	uint16_t want = s_state == S_LISTEN_B ? s_pair->b : s_pair->a;
 
-	/* hopping, only a tone is worth a line (ten polls a second); parked, every poll */
+	/* hopping, only a tone is worth a line (twenty polls a second); parked, every poll */
 	if (meas || s_state == S_LISTEN_B)
 		log_poll(s_state == S_LISTEN_B ? "ctcB" : "ctcA", raw, meas, want);
 	if (!meas)
@@ -387,14 +388,12 @@ static void listen_tick(void)
 		}
 		return;
 	}
-	if (s_state == S_LISTEN_A && (int32_t)(gAppsUptimeMs - s_hop_at) >= 0) {
-		tune(s_side ^ 1u);
-		return;
-	}
-	if ((int32_t)(gAppsUptimeMs - s_next) >= 0) {
+	if ((int32_t)(gAppsUptimeMs - s_next) >= 0) {   /* polled first: the last poll of a dwell is at the hop */
 		s_next = gAppsUptimeMs + (s_state == S_LISTEN_A ? HOP_POLL_MS : POLL_MS);
 		poll_ctc();
 	}
+	if (s_state == S_LISTEN_A && (int32_t)(gAppsUptimeMs - s_hop_at) >= 0)
+		tune(s_side ^ 1u);
 }
 
 /* The wake-up beeps, from the tick with timestamps (no waits); then the radio's own squelch for the voice, on the
@@ -407,10 +406,12 @@ static void beep_tick(void)
 		if (!s_vfo_lent) {
 			s_keep_freq = gVfo.freq;
 			s_keep_tone = gVfo.rx_tone;
+			s_keep_rx_only = gVfo.rx_only;
 			s_vfo_lent = true;
 		}
 		gVfo.freq = s_pair->freq;
 		gVfo.rx_tone = 0;              /* carrier squelch: a page's voice has no tone of ours */
+		gVfo.rx_only = true;           /* a fire frequency: never a transmitter here, whatever the build */
 		release();                     /* back to RADIO_Apply: normal squelch, the speaker opens on a signal */
 		s_state = S_ALERT;
 		log_freq("audio open", s_pair->freq);
@@ -434,7 +435,7 @@ static void draw(bool full)
 		UI_PrintString("= ARM/OFF  UP LIVE", 2, 104, COLOR_DIM, COLOR_BG, 1);
 		UI_PrintString("MENU ACK  DOWN TEST", 2, 116, COLOR_DIM, COLOR_BG, 1);
 	}
-	UI_PrintPadded(PAGE_NAME[s_page], 2, 16, s_state == S_OFF ? COLOR_DIM : COLOR_ACCENT, COLOR_BG, 2);
+	UI_PrintPadded(PAGE_NAME[s_page], 2, 18, s_state == S_OFF ? COLOR_DIM : COLOR_ACCENT, COLOR_BG, 4);
 	for (uint8_t i = 0; i < 2; i++) {      /* "A>LN FIRE  159.16500": > is the side being listened to */
 		const Pair_t *p = &PAGES[s_page][i];
 		bool here = s_state != S_OFF && s_side == i;
@@ -443,11 +444,11 @@ static void draw(bool full)
 		*o++ = here ? '>' : ' ';
 		o = put_s(o, p->name);
 		*o = 0;
-		UI_PrintPadded(b, 2, (uint8_t)(36 + 12 * i), here && paged ? COLOR_RX : here ? COLOR_TEXT : COLOR_DIM, COLOR_BG, 11);
+		UI_PrintPadded(b, 2, (uint8_t)(34 + 12 * i), here && paged ? COLOR_RX : here ? COLOR_TEXT : COLOR_DIM, COLOR_BG, 11);
 		UI_FormatFreq(b, p->freq);
-		UI_PrintPadded(b, 72, (uint8_t)(36 + 12 * i), here ? COLOR_TEXT : COLOR_DIM, COLOR_BG, 9);
+		UI_PrintPadded(b, 72, (uint8_t)(34 + 12 * i), here ? COLOR_TEXT : COLOR_DIM, COLOR_BG, 9);
 	}
-	UI_PrintPadded(STATE[s_state], 2, 64, paged ? COLOR_RX : COLOR_TEXT, COLOR_BG, 21);
+	UI_PrintPadded(STATE[s_state], 2, 62, paged ? COLOR_RX : COLOR_TEXT, COLOR_BG, 21);
 	o = b;
 	if (s_meas) {                          /* "B A1092.8": the side it was heard on, the tone, the reading */
 		*o++ = (char)('A' + s_meas_side);
@@ -456,11 +457,11 @@ static void draw(bool full)
 		o = put_dhz(o, s_meas);
 	}
 	*o = 0;
-	UI_PrintPadded(b, 2, 76, COLOR_TEXT, COLOR_BG, 21);
+	UI_PrintPadded(b, 2, 74, COLOR_TEXT, COLOR_BG, 21);
 	o = put_s(b, "PAGES ");
 	o = put_u(o, s_pages);
 	*o = 0;
-	UI_PrintPadded(b, 2, 88, COLOR_DIM, COLOR_BG, 21);
+	UI_PrintPadded(b, 2, 86, COLOR_DIM, COLOR_BG, 21);
 }
 
 static void enter(void)
@@ -481,7 +482,10 @@ static void enter(void)
 static void leave(void)
 {
 	release();
-	vfo_back();
+	if (s_vfo_lent) {                  /* left during an alert: the radio back on its own frequency */
+		vfo_back();
+		RADIO_Apply();
+	}
 	s_state = S_OFF;
 	if (s_se)
 		s_se->release();
