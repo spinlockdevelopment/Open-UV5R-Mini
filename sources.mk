@@ -13,7 +13,7 @@ FW_SRC := src/main.c src/board.c src/variant/nrf.c src/app/app.c src/app/apptx.c
        src/ui/screen_apps.c src/ui/status.c \
        src/app/monitor.c src/app/monpic.c src/app/remset.c src/app/aprs.c src/radio/ax25.c src/radio/aprs.c src/radio/fskrx.c \
        src/app/subghz.c src/radio/ook.c \
-       src/app/weather.c src/app/heard.c src/app/morseapp.c \
+       src/app/weather.c src/app/heard.c src/app/pager.c src/app/morseapp.c \
        src/app/fcopy.c \
        src/bt/le_adv.c src/app/btscan.c src/app/btinfo.c src/app/btbeacon.c src/app/btserial.c src/app/btchirp.c src/app/btpair.c \
        src/app/scratch.c src/app/audiolink.c src/module/loader.c src/module/shelf.c src/patch/patch.c src/app/updater.c src/app/taskman.c src/app/tasksys.c
@@ -45,6 +45,9 @@ FW_SRC := $(filter-out src/app/weather.c,$(FW_SRC))
 endif
 ifeq ($(ENABLE_APP_HEARD),0)
 FW_SRC := $(filter-out src/app/heard.c,$(FW_SRC))
+endif
+ifeq ($(ENABLE_APP_PAGER),0)
+FW_SRC := $(filter-out src/app/pager.c,$(FW_SRC))
 endif
 ifeq ($(ENABLE_APP_MORSE),0)
 FW_SRC := $(filter-out src/app/morseapp.c,$(FW_SRC))

@@ -8,6 +8,7 @@ enum {
 	MOD_WEATHER = 1,
 	MOD_HEARD = 2,
 	MOD_FMRADIO = 0,
+	MOD_PAGER = 41,
 	MOD_SYSINFO = 18,
 	MOD_TASKS = 40,
 };

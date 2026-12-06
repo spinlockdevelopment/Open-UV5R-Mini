@@ -104,6 +104,9 @@ void MODULES_Init(void)
 #if APP_HEARD_ENABLE
 	add(&APP_HEARD, 0, MOD_HEARD, 0);
 #endif
+#if APP_PAGER_ENABLE
+	add(&APP_PAGER, 0, MOD_PAGER, 0);
+#endif
 #if APP_SPECTRUM_ENABLE
 	add(&APP_SPECTRUM, 0, MOD_SPECTRUM, 0);
 #endif

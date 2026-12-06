@@ -67,6 +67,9 @@
 #ifndef APP_HEARD_ENABLE
 #define APP_HEARD_ENABLE 1
 #endif
+#ifndef APP_PAGER_ENABLE
+#define APP_PAGER_ENABLE 1
+#endif
 #ifndef APP_WATERFALL_ENABLE
 #define APP_WATERFALL_ENABLE 1
 #endif
@@ -243,6 +246,9 @@ extern const AppDef_t APP_WEATHER;
 #endif
 #if APP_HEARD_ENABLE
 extern const AppDef_t APP_HEARD;
+#endif
+#if APP_PAGER_ENABLE
+extern const AppDef_t APP_PAGER;
 #endif
 #if APP_SNAKE_ENABLE
 extern const AppDef_t APP_SNAKE;
