@@ -267,7 +267,7 @@ gap 2 320    # was MORSE (id 8): an app of the apps repo now
 gap 1 0    # was HAMREF (id 24): an app of the apps repo now
 gap 0 64     # was BREAKOUT's RAM; HAM REF has its place (it had one that is in the run slot now)
 gap 1 256    # was CW BEACON: free
-module pager    41 2    224     PAGER      radio  1.0  -    # fork-only: two-tone pager in FCOPY's empty place and RAM (id 41 is new: no id comes back)
+module pager    41 2    224     PAGER      radio  1.1  -    # fork-only: two-tone pager in FCOPY's empty place and RAM (id 41 is new: no id comes back)
 gap 1 0    # was SNAKE (id 12): an app of the apps repo now
 gap 4 0    # was BTSCAN (id 13): an app of the apps repo now
 gap 1 96    # was BTBEACON (id 14): an app of the apps repo now

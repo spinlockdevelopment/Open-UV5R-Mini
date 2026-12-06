@@ -223,7 +223,7 @@ static void page(char tag)
 
 static void log_poll(const char *what, uint16_t raw, uint16_t meas, uint16_t want)
 {
-	char b[64], *o = b;
+	char b[80], *o = b;
 
 	o = put_s(o, "PAGER ");
 	o = put_s(o, what);
@@ -235,6 +235,10 @@ static void log_poll(const char *what, uint16_t raw, uint16_t meas, uint16_t wan
 	o = put_dhz(o, want);
 	o = put_s(o, " rssi=");
 	o = put_u(o, BK4819_GetRSSI());
+	o = put_s(o, " r51=");          /* both read back: shows whether anything walked over our setup */
+	o = put_hex(o, BK4819_ReadRegister(BK4819_REG_51));
+	o = put_s(o, " r24=");
+	o = put_hex(o, BK4819_ReadRegister(BK4819_REG_24));
 	*o++ = '\n';
 	*o = 0;
 	log_line(b);
@@ -342,7 +346,7 @@ static void draw(bool full)
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
 		UI_TitleBar("PAGER", "RX ONLY");
-		UI_PrintString("MENU  ACK / RE-ARM", 2, 104, COLOR_DIM, COLOR_BG, 1);
+		UI_PrintString("MENU ACK  * TEST", 2, 104, COLOR_DIM, COLOR_BG, 1);
 		UI_PrintString("EXIT  LEAVE", 2, 116, COLOR_DIM, COLOR_BG, 1);
 	}
 	UI_FormatFreq(b, gVfo.freq);
@@ -398,6 +402,11 @@ static AppsResult_t key(KEY_Code_t k)
 {
 	if (k == KEY_ACT_EXIT)
 		return APPS_EXIT;
+	if (k == KEY_STAR && (s_state == S_LISTEN_A || s_state == S_LISTEN_B)) {
+		s_meas = 0;                     /* a test page: the beeps and the audio handover, no RF needed */
+		page('T');
+		return APPS_STAY;
+	}
 	if (k == KEY_MENU && s_pair && (s_state == S_ALERT || s_state == S_BEEPING)) {
 		if (s_state == S_BEEPING)
 			disarm();
@@ -423,5 +432,5 @@ static AppsResult_t tick(bool full)
 static bool own_rx(void) { return true; }   /* the receiver is ours: dual watch and calls wait */
 
 const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, false,
-	"TWO-TONE PAGER\nOPEN ON A PAGED FREQ\nMENU    ACK, RE-ARM\nEXIT    LEAVE", own_rx };
+	"TWO-TONE PAGER\nOPEN ON A PAGED FREQ\nMENU    ACK, RE-ARM\n*       TEST PAGE\nEXIT    LEAVE", own_rx };
 #endif
