@@ -127,6 +127,20 @@ ENABLE_FAST_SCAN    ?= 1
 # SYS_Feature stays in the image, answering NULL, so an app that uses it still installs and works with key() only.
 ENABLE_INPUT        ?= 1
 
+# Pager only (branch test-decode): the radio boots into PAGER and stays there; no main screen, no menu, no apps list.
+# Receive only: transmit is compiled out, and the system apps and Bluetooth are left out. The cable UART
+# (CHIRP) and the FM block's DAC (the alert beeps) stay. 0 = the normal radio.
+ENABLE_PAGER_ONLY   ?= 1
+ifeq ($(ENABLE_PAGER_ONLY),1)
+override ENABLE_TX := 0
+override ENABLE_APP_WEATHER := 0
+override ENABLE_APP_HEARD := 0
+override ENABLE_APP_SYSINFO := 0
+override ENABLE_BT_LE := 0
+override ENABLE_CW_DECODE := 0
+override ENABLE_APP_PAGER := 1
+endif
+
 FEATURE_FLAGS := -DINPUT_ENABLE=$(ENABLE_INPUT) -DPROGRAM_ENABLE=$(ENABLE_CHIRP) -DPROGRAM_SCREEN_TEST=$(ENABLE_SCREEN_TEST) \
                  -DSETTINGS_ENABLE_SAVE=$(ENABLE_SAVE) -DRADIO_ENABLE_TX=$(ENABLE_TX) -DLCD_HW_SPI=$(ENABLE_LCD_SPI) \
                  -DTXLOCK_REGIONS=$(ENABLE_REGIONS) -DTXLOCK_REGION=$(REGION) -DTXLOCK_UNLOCK=$(ENABLE_TX_UNLOCK) \
@@ -140,7 +154,8 @@ FEATURE_FLAGS := -DINPUT_ENABLE=$(ENABLE_INPUT) -DPROGRAM_ENABLE=$(ENABLE_CHIRP)
                  -DAPP_BTSCAN_ENABLE=$(ENABLE_APP_BTSCAN) -DAPP_BTINFO_ENABLE=$(ENABLE_APP_BTINFO) \
                  -DAPP_BTBEACON_ENABLE=$(ENABLE_APP_BTBEACON) -DAPP_FINDHUB_ENABLE=$(ENABLE_APP_FINDHUB) -DAPP_TEXT_ENABLE=$(ENABLE_APP_TEXT) -DAPP_BTSERIAL_ENABLE=$(ENABLE_APP_BTSERIAL) \
                  -DAPP_BTCHIRP_ENABLE=$(ENABLE_APP_BTCHIRP) -DBT_LE_ENABLE=$(ENABLE_BT_LE) -DBT_PAIRED_ONLY=$(ENABLE_BT_PAIRED_ONLY) \
-                 -DDEBUGGING=$(ENABLE_DEBUGGING) -DRX_PRIORITY=$(ENABLE_RX_PRIORITY) -DCW_DECODE=$(ENABLE_CW_DECODE) -DFAST_SCAN=$(ENABLE_FAST_SCAN) -DREMOTE_ENABLE=$(ENABLE_REMOTE)
+                 -DDEBUGGING=$(ENABLE_DEBUGGING) -DRX_PRIORITY=$(ENABLE_RX_PRIORITY) -DCW_DECODE=$(ENABLE_CW_DECODE) -DFAST_SCAN=$(ENABLE_FAST_SCAN) -DREMOTE_ENABLE=$(ENABLE_REMOTE) \
+                 -DPAGER_ONLY=$(ENABLE_PAGER_ONLY)
 # CHIRP over the BLE serial link (the BT CHIRP app of the apps repo): the BLE backend and CHIRP programming
 ifeq ($(ENABLE_BT_LE)$(ENABLE_CHIRP),11)
 FEATURE_FLAGS += -DPROGRAM_BT=1

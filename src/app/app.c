@@ -4025,6 +4025,9 @@ void APP_Init(void)
 	gMonBt = s_bt_on && !CRASH_Safe();   /* bg_tick starts it */
 #endif
 	go(SCREEN_MAIN);
+#if PAGER_ONLY
+	hidden_menu = false;                 /* no menu in this build: region and TX lock mean nothing without TX */
+#endif
 	if (hidden_menu) {
 		s_menu_hidden = true;
 		s_menu_sec = SEC_SYSTEM;             /* SYSTEM, at the first hidden item */
@@ -4038,6 +4041,23 @@ void APP_Init(void)
 		app_open(MODULES_Find(MOD_FMRADIO));
 #endif
 }
+
+#if PAGER_ONLY
+/* Pager only (features.mk): PAGER is the radio's one screen. Opened at power-on and again whenever something closed it
+ * (an update's screen, a call), once a second at most; never after a safe start, so a pager that crashes the radio
+ * leaves it on the main screen, where the cable update still works. */
+static void pager_only_tick(void)
+{
+	static uint16_t wait_ms = 1000u;  /* the first one at once */
+	const AppDef_t *a;
+
+	if (s_app || s_screen != SCREEN_MAIN || CRASH_Safe() || (wait_ms = (uint16_t)(wait_ms + APP_TICK_MS)) < 1000u)
+		return;
+	wait_ms = 0;
+	if ((a = MODULES_Find(MOD_PAGER)) != 0)
+		app_open(a);
+}
+#endif
 
 /* Backlight as the stock setting 0x03: 0 always on, 1-4 = 5/10/15/20 s after the last key, PTT or signal. */
 static void light_wake(void)
@@ -5403,6 +5423,9 @@ void APP_Tick(void)
 	}
 
 	eq_tick(ptt);
+#if PAGER_ONLY
+	pager_only_tick();
+#endif
 
 	{
 		bool saving = false;
