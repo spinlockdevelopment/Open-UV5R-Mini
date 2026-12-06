@@ -4069,10 +4069,27 @@ static void light_wake(void)
 	}
 }
 
+#if PAGER_ONLY
+#define PAGER_LIGHT_MS 30000u              /* pager only: no menu to set it, and a page must be readable */
+#endif
+
 static void light_tick(void)
 {
 	uint8_t bl = gStock.raw[SET_BACKLIGHT];
 
+#if PAGER_ONLY
+	/* on the charger always on (the backlight is a pin, on or off: there is no dimming); else 30 s after the last
+	 * key, page or signal */
+	if (BATTERY_Charging()) {
+		light_wake();
+		return;
+	}
+	if (s_light_on && (s_light_ms += APP_TICK_MS) >= PAGER_LIGHT_MS) {
+		s_light_on = false;
+		ST7735S_SetBacklight(false);
+	}
+	return;
+#endif
 	if (!bl || bl > 4 || !s_light_on)
 		return;
 	if ((s_light_ms += APP_TICK_MS) >= 5000u * bl) {
@@ -5433,7 +5450,8 @@ void APP_Tick(void)
 		saving = s_save_due;             /* a change still to be written: stay awake until it is */
 #endif
 		/* every screen sleeps the same way (Sean, 2026-11-27); an app keeps running with its screen off */
-		sleep_tick(RF_SessionActive() || UPD_KeepsLight() || ptt || s_key_held != KEY_INVALID || RADIO_State() != RADIO_RX || SCAN_Active() || s_tscan
+		/* pager only: never asleep, whose duty cycle would leave the receiver off 3 s in 3.2 and miss a page */
+		sleep_tick(PAGER_ONLY || RF_SessionActive() || UPD_KeepsLight() || ptt || s_key_held != KEY_INVALID || RADIO_State() != RADIO_RX || SCAN_Active() || s_tscan
 		           || s_entry_len || s_eot || s_tail_ms || saving);
 	}
 	if (s_news_ms) {

@@ -57,14 +57,25 @@ static const uint16_t REG09_STOCK[16] = { 0x006F, 0x106B, 0x2067, 0x3062, 0x4050
 /* Two pages of two frequencies each; the receiver hops between a page's two while it waits for a tone A, and parks on
  * the one that matched. LIVE is the fire channels on A and B, TEST the same two tone pairs on MURS 1 and MURS 2, which
  * the bench may transmit on (Ln FIRE's tone B goes to SelCall, Ga FIRE's both to CTC1). Receive only on all four. */
-typedef struct { uint32_t freq; uint16_t a, b; const char *name; } Pair_t;
+/* The wake-up, one pattern per pair so the ear tells them apart: each step a beep of BEEP_ON_MS (REST a silent step),
+ * BEEP_GAP_MS apart. LN: low-high four times. GA: high-high-low three times. */
+#define BEEP_LO     800u
+#define BEEP_HI     1400u
+#define REST        0u
+#define END         0xFFFFu
+static const uint16_t BEEP_LN[] = { BEEP_LO, BEEP_HI, BEEP_LO, BEEP_HI, BEEP_LO, BEEP_HI, BEEP_LO, BEEP_HI, END };
+static const uint16_t BEEP_GA[] = { BEEP_HI, BEEP_HI, BEEP_LO, REST, BEEP_HI, BEEP_HI, BEEP_LO, REST,
+                                    BEEP_HI, BEEP_HI, BEEP_LO, END };
+
+typedef struct { uint32_t freq; uint16_t a, b; const char *name; const uint16_t *beep; } Pair_t;
 static const Pair_t PAGES[2][2] = {
-	{ { 15916500u, 10924u, 12514u, "LN FIRE" },    /* 1092.4 (QC2 189) + 1251.4 (194, SelCall) */
-	  { 15140000u, 10632u,  7268u, "GA FIRE" } },  /* 1063.2 (162) + 726.8 (155), inferred from the grid */
-	{ { 15182000u, 10924u, 12514u, "MURS1=LN" },   /* LIVE's pairs in LIVE's order, on frequencies we may */
-	  { 15188000u, 10632u,  7268u, "MURS2=GA" } }, /* transmit on: a TEST page is a LIVE page */
+	{ { 15916500u, 10924u, 12514u, "LN FIRE", BEEP_LN },    /* 1092.4 (QC2 189) + 1251.4 (194, SelCall) */
+	  { 15140000u, 10632u,  7268u, "GA FIRE", BEEP_GA } },  /* 1063.2 (162) + 726.8 (155), inferred from the grid */
+	{ { 15182000u, 10924u, 12514u, "MURS1=LN", BEEP_LN },   /* LIVE's pairs in LIVE's order, on frequencies we may */
+	  { 15188000u, 10632u,  7268u, "MURS2=GA", BEEP_GA } }, /* transmit on: a TEST page is a LIVE page */
 };
 static const char *const PAGE_NAME[2] = { "LIVE", "TEST" };
+static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 
 #define POLL_MS     250u            /* parked on one frequency (tone B) */
 #define DWELL_MS    375u            /* hopping: this long on each; tests/pager_hop_host.py picked it (1 s tone A) */
@@ -72,19 +83,16 @@ static const char *const PAGE_NAME[2] = { "LIVE", "TEST" };
 #define HOP_POLL_MS 50u 
 #define SEL_MS      500u
 #define B_WINDOW_MS 4500u              /* tone A is caught part way through 1 s, tone B runs 3 s */
-#define BEEPS       6u                 /* the wake-up: six beeps, two groups of three */
-#define BEEP_HZ     1000u
-#define BEEP_ON_MS  120u
-#define BEEP_GAP_MS 120u
-#define GROUP_GAP_MS 400u
+#define BEEP_ON_MS  70u
+#define BEEP_GAP_MS 30u
 
 enum { S_OFF, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };
 
 static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
 static const SerialFeature_t *s_se;
-static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side, s_meas_side;
+static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side;
 static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only;
-static uint16_t s_meas;                /* last reading, 0.1 Hz, on s_meas_side */
+static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
 static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at, s_pages;
@@ -227,7 +235,6 @@ static void tune(uint8_t side)
 	aim(s_pair->a);
 	s_next = gAppsUptimeMs + SETTLE_MS;
 	s_hop_at = gAppsUptimeMs + DWELL_MS;
-	s_redraw = true;
 }
 
 /* Hold the receiver, muted, hopping between the page's two frequencies, the detectors set up for tone A. */
@@ -245,6 +252,7 @@ static void arm(void)
 	s_meas = 0;
 	s_tag = 0;
 	tune(0);
+	s_redraw = true;
 	log_line(s_page ? "PAGER armed TEST\n" : "PAGER armed LIVE\n");
 }
 
@@ -331,10 +339,8 @@ static void poll_sel(void)
 		return;
 	}
 	s_meas = SEL_DHZ[bin];
-	s_meas_side = s_side;
 	s_tag = bin == s_bin ? 'B' : '?';
 	log_poll("selB", r, s_meas, s_pair->b);
-	s_redraw = true;
 	if (bin == s_bin)
 		page('B');
 }
@@ -351,8 +357,6 @@ static void poll_ctc(void)
 	if (!meas)
 		return;
 	s_meas = meas;
-	s_meas_side = s_side;
-	s_redraw = true;
 	if (!matches(meas, want)) {
 		s_tag = '?';
 		return;
@@ -360,6 +364,7 @@ static void poll_ctc(void)
 	if (s_state == S_LISTEN_A && s_pair->b) {
 		s_tag = 'A';
 		s_state = S_LISTEN_B;          /* parked here from now: no more hops until the B window ends */
+		s_redraw = true;
 		s_b_until = gAppsUptimeMs + B_WINDOW_MS;
 		if (s_bin != 0xFFu) {          /* tone B is the SelCall block's */
 			s_sel_next = gAppsUptimeMs;
@@ -378,6 +383,7 @@ static void listen_tick(void)
 		BK4819_WriteRegister(BK4819_REG_24, 0);
 		s_sel_armed = false;
 		s_state = S_LISTEN_A;
+		s_redraw = true;
 		tune(s_side ^ 1u);             /* hopping again, the other side first: this one just had 4.5 s */
 		return;
 	}
@@ -400,9 +406,11 @@ static void listen_tick(void)
  * frequency that was paged: gVfo is lent it until MENU re-arms. */
 static void beep_tick(void)
 {
+	uint16_t hz = s_pair->beep[s_beeps];
+
 	if ((int32_t)(gAppsUptimeMs - s_beep_at) < 0)
 		return;
-	if (s_beeps == BEEPS) {
+	if (hz == END) {
 		if (!s_vfo_lent) {
 			s_keep_freq = gVfo.freq;
 			s_keep_tone = gVfo.rx_tone;
@@ -418,50 +426,48 @@ static void beep_tick(void)
 		s_redraw = true;
 		return;
 	}
-	RADIO_Beep(BEEP_HZ, BEEP_ON_MS);
+	if (hz != REST)
+		RADIO_Beep(hz, BEEP_ON_MS);
 	s_beeps++;
-	s_beep_at = gAppsUptimeMs + BEEP_ON_MS + (s_beeps % 3u ? BEEP_GAP_MS : GROUP_GAP_MS);
+	s_beep_at = gAppsUptimeMs + BEEP_ON_MS + BEEP_GAP_MS;
 }
 
+/* x for `n` characters at `scale`, centred */
+static uint8_t centre(const char *t, uint8_t scale)
+{
+	uint8_t n = 0;
+
+	while (t[n])
+		n++;
+	return (uint8_t)((LCD_WIDTH - n * 6u * scale) / 2u);
+}
+
+/* LIVE or TEST large, the two channels under it, one state line, = at the bottom. UP / DOWN switch the page. */
 static void draw(bool full)
 {
-	static const char *const STATE[] = { "OFF    = TO ARM", "ARMED  LISTENING", "TONE A  WAIT B", "PAGE!", "PAGE!  MENU=ACK" };
-	char b[22], *o;
+	char b[22], *o = b;
 	bool paged = s_state >= S_BEEPING;
+	uint16_t big = paged ? COLOR_RX : s_state == S_OFF ? COLOR_DIM : COLOR_ACCENT;
 
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
 		UI_TitleBar("PAGER", "RX ONLY");
-		UI_PrintString("= ARM/OFF  UP LIVE", 2, 104, COLOR_DIM, COLOR_BG, 1);
-		UI_PrintString("MENU ACK  DOWN TEST", 2, 116, COLOR_DIM, COLOR_BG, 1);
+		UI_PrintString("= ARM/OFF", centre("= ARM/OFF", 1), 116, COLOR_DIM, COLOR_BG, 1);
 	}
-	UI_PrintPadded(PAGE_NAME[s_page], 2, 18, s_state == S_OFF ? COLOR_DIM : COLOR_ACCENT, COLOR_BG, 4);
-	for (uint8_t i = 0; i < 2; i++) {      /* "A>LN FIRE  159.16500": > is the side being listened to */
-		const Pair_t *p = &PAGES[s_page][i];
-		bool here = s_state != S_OFF && s_side == i;
-		o = b;
-		*o++ = (char)('A' + i);
-		*o++ = here ? '>' : ' ';
-		o = put_s(o, p->name);
-		*o = 0;
-		UI_PrintPadded(b, 2, (uint8_t)(34 + 12 * i), here && paged ? COLOR_RX : here ? COLOR_TEXT : COLOR_DIM, COLOR_BG, 11);
-		UI_FormatFreq(b, p->freq);
-		UI_PrintPadded(b, 72, (uint8_t)(34 + 12 * i), here ? COLOR_TEXT : COLOR_DIM, COLOR_BG, 9);
-	}
-	UI_PrintPadded(STATE[s_state], 2, 62, paged ? COLOR_RX : COLOR_TEXT, COLOR_BG, 21);
-	o = b;
-	if (s_meas) {                          /* "B A1092.8": the side it was heard on, the tone, the reading */
-		*o++ = (char)('A' + s_meas_side);
-		*o++ = ' ';
-		*o++ = (char)(s_tag ? s_tag : '?');
-		o = put_dhz(o, s_meas);
-	}
+	UI_PrintString(PAGE_NAME[s_page], centre(PAGE_NAME[s_page], 4), 24, big, COLOR_BG, 4);
+	ST7735S_FillRect(0, 62, LCD_WIDTH, 8, COLOR_BG);
+	UI_PrintString(PAGE_SUB[s_page], centre(PAGE_SUB[s_page], 1), 62, COLOR_TEXT, COLOR_BG, 1);
+	if (paged) {                           /* "LN FIRE PAGE": which pair woke it */
+		o = put_s(o, s_pair->name);
+		o = put_s(o, s_tag == 'T' ? " TEST" : " PAGE");
+	} else
+		o = put_s(o, s_state == S_OFF ? "OFF" : s_state == S_LISTEN_B ? "TONE A, WAIT B" : "LISTENING");
 	*o = 0;
-	UI_PrintPadded(b, 2, 74, COLOR_TEXT, COLOR_BG, 21);
-	o = put_s(b, "PAGES ");
-	o = put_u(o, s_pages);
-	*o = 0;
-	UI_PrintPadded(b, 2, 86, COLOR_DIM, COLOR_BG, 21);
+	ST7735S_FillRect(0, 80, LCD_WIDTH, 8, COLOR_BG);
+	UI_PrintString(b, centre(b, 1), 80, paged ? COLOR_RX : COLOR_TEXT, COLOR_BG, 1);
+	ST7735S_FillRect(0, 96, LCD_WIDTH, 8, COLOR_BG);
+	if (s_state == S_ALERT)
+		UI_PrintString("MENU ACK", centre("MENU ACK", 1), 96, COLOR_DIM, COLOR_BG, 1);
 }
 
 static void enter(void)
