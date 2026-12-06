@@ -95,7 +95,7 @@ static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only;
 static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
-static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at, s_pages;
+static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at;
 
 static void log_line(const char *t)
 {
@@ -279,7 +279,6 @@ static void page(char tag)
 	char b[48], *o = b;
 
 	s_tag = (uint8_t)tag;
-	s_pages++;
 	s_state = S_BEEPING;
 	s_beeps = 0;
 	s_beep_at = gAppsUptimeMs;
@@ -478,7 +477,6 @@ static void enter(void)
 	s_se = f && f->size >= need && f->claim() ? f : 0;
 	s_probing = false;
 	s_vfo_lent = false;
-	s_pages = 0;
 	if (s_page > 1)
 		s_page = 0;                    /* LIVE at power-on; kept while the app's RAM is */
 	arm();
