@@ -2,6 +2,6 @@
 weather 1.1 AEE3FDCA
 heard 1.0 00660CB7
 fmradio 2.0 1AF2A0AC
-pager 2.0 618ED45F
+pager 2.1 9E8A2F1E
 sysinfo 1.2 751963F3
 taskman 1.0 8BE74251

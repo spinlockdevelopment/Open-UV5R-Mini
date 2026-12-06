@@ -31,7 +31,7 @@ MODULE_SRC += src/app/pager.c
 ifneq ($(ENABLE_APP_PAGER),0)
 MODULE_LIST += pager
 endif
-$(BUILD)/mod/pager.elf: MOD_ARGS := --defsym=APP_DEF=APP_PAGER --defsym=APP_AT=0x01E4B000 --defsym=APP_UNITS=2 --defsym=APP_RAM=0x0002BA60 --defsym=APP_RAM_LEN=224 --defsym=APP_ID=41 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0200
+$(BUILD)/mod/pager.elf: MOD_ARGS := --defsym=APP_DEF=APP_PAGER --defsym=APP_AT=0x01E4B000 --defsym=APP_UNITS=2 --defsym=APP_RAM=0x0002BA60 --defsym=APP_RAM_LEN=224 --defsym=APP_ID=41 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0201
 $(BUILD)/mod/pager.elf: $(BUILD)/src/app/pager.o
 MOD_OBJ_pager := $(BUILD)/src/app/pager.o
 

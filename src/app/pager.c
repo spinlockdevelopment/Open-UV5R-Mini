@@ -14,8 +14,8 @@
  * - CTC1 matches within +/-1.05%: under half a QC2 grid step (1.377%), five times the detector's own error.
  *
  * Armed: the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 375 ms between the two
- * frequencies of the page shown (LIVE: Ln FIRE and Ga FIRE; TEST: MURS 2 and MURS 3) and polling REG_68 from 200 ms
- * into each dwell. A tone A match parks it on that frequency for tone B. A page: the alert beeps play on the MCU's DAC
+ * frequencies of the page shown (LIVE: Ln FIRE and Ga FIRE; TEST: the same pairs on MURS 1 and MURS 2) and
+ * polling REG_68 from 200 ms into each dwell. A tone A match parks it on that frequency for tone B. A page: the alert beeps play on the MCU's DAC
  * (RADIO_Beep's hook; the BK4819 is not touched), then gVfo is lent the paged frequency and the radio given back to
  * its normal squelch, so the voice after the tones is heard. = arms / turns off, UP / DOWN pick LIVE / TEST, MENU
  * acknowledges and re-arms. Every tone heard is logged on the cable with its frequency (SERIAL feature). */
@@ -55,14 +55,14 @@ static const uint16_t REG09_STOCK[16] = { 0x006F, 0x106B, 0x2067, 0x3062, 0x4050
                                           0x8041, 0x9037, 0xA025, 0xB017, 0xC0E4, 0xD0CB, 0xE0B5, 0xF09F };
 
 /* Two pages of two frequencies each; the receiver hops between a page's two while it waits for a tone A, and parks on
- * the one that matched. LIVE is the fire channels on A and B, TEST the MURS channels the bench transmits on (MURS 2:
- * a low pair CTC1 reads both tones of; MURS 3: Ln FIRE's pair, tone B on SelCall). Receive only on all four. */
+ * the one that matched. LIVE is the fire channels on A and B, TEST the same two tone pairs on MURS 1 and MURS 2, which
+ * the bench may transmit on (Ln FIRE's tone B goes to SelCall, Ga FIRE's both to CTC1). Receive only on all four. */
 typedef struct { uint32_t freq; uint16_t a, b; const char *name; } Pair_t;
 static const Pair_t PAGES[2][2] = {
 	{ { 15916500u, 10924u, 12514u, "LN FIRE" },    /* 1092.4 (QC2 189) + 1251.4 (194, SelCall) */
 	  { 15140000u, 10632u,  7268u, "GA FIRE" } },  /* 1063.2 (162) + 726.8 (155), inferred from the grid */
-	{ { 15188000u,  9000u, 10000u, "MURS2" },
-	  { 15194000u, 10924u, 12514u, "MURS3=LN" } },
+	{ { 15182000u, 10924u, 12514u, "MURS1=LN" },   /* LIVE's pairs in LIVE's order, on frequencies we may */
+	  { 15188000u, 10632u,  7268u, "MURS2=GA" } }, /* transmit on: a TEST page is a LIVE page */
 };
 static const char *const PAGE_NAME[2] = { "LIVE", "TEST" };
 
@@ -549,5 +549,5 @@ static bool own_rx(void) { return true; }   /* the receiver is ours: dual watch 
 
 /* Pager only: PTT stays here (ptt_stays), and the build has no transmitter, so it is refused with a beep. */
 const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, PAGER_ONLY,
-	"TWO-TONE PAGER\nLIVE LN/GA FIRE\nTEST MURS2/MURS3\n=       ARM / OFF\nUP/DOWN LIVE / TEST\nMENU    ACK, RE-ARM\n*       TEST PAGE", own_rx };
+	"TWO-TONE PAGER\nLIVE LN/GA FIRE\nTEST M1=LN  M2=GA\n=       ARM / OFF\nUP/DOWN LIVE / TEST\nMENU    ACK, RE-ARM\n*       TEST PAGE", own_rx };
 #endif
