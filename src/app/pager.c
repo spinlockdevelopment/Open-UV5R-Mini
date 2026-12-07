@@ -10,7 +10,9 @@
  * - Tone B above CTC1's reach (Ln FIRE's 1251.4 Hz) goes to the DTMF/SelCall block: REG_09 loaded with the whole
  *   16-bin table (the bins compete; one bin alone is +/-58 Hz wide), REG_24 armed in SelCall mode, REG_0B bit 12 the
  *   detect flag and bits 11:8 the bin. The bin is sticky, so only the flag counts, and the block must sit disabled for
- *   a while between reads: armed on one 500 ms slice, read and disabled on the next.
+ *   a while between reads: armed on one 500 ms slice, read and disabled on the next. It is armed only once CTC1
+ *   has stopped reading tone A: armed while tone A plays, the FD6818 holds tone A's bin (a decoy, 1092.4 for Ln)
+ *   for up to 4 s, through most of tone B (3 of 5 pages missed on MURS 1, 2026-12-06).
  * - CTC1 matches within +/-1.05%: under half a QC2 grid step (1.377%), five times the detector's own error.
  *
  * Armed: the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 375 ms between the two
@@ -83,6 +85,8 @@ static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 #define HOP_POLL_MS 50u 
 #define SEL_MS      500u
 #define B_WINDOW_MS 4500u              /* tone A is caught part way through 1 s, tone B runs 3 s */
+#define B_AFTER_A_MS 3500u             /* SelCall's window, from the end of tone A: tone B runs 3 s */
+#define A_GONE_POLLS 2u                /* REG_68 off tone A this many polls in a row (HOP_POLL_MS apart) = A ended */
 #define BEEP_ON_MS  70u
 #define BEEP_GAP_MS 30u
 
@@ -90,7 +94,7 @@ enum { S_OFF, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };
 
 static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
 static const SerialFeature_t *s_se;
-static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side;
+static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side, s_a_gone;
 static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only;
 static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
@@ -365,14 +369,32 @@ static void poll_ctc(void)
 		s_state = S_LISTEN_B;          /* parked here from now: no more hops until the B window ends */
 		s_redraw = true;
 		s_b_until = gAppsUptimeMs + B_WINDOW_MS;
-		if (s_bin != 0xFFu) {          /* tone B is the SelCall block's */
-			s_sel_next = gAppsUptimeMs;
+		if (s_bin != 0xFFu) {          /* tone B is the SelCall block's: armed once tone A has ended */
+			s_a_gone = 0;
+			s_next = gAppsUptimeMs + HOP_POLL_MS;
 			s_sel_armed = false;
 		} else
 			aim(s_pair->b);
 		return;
 	}
 	page(s_state == S_LISTEN_A ? 'A' : 'B');
+}
+
+/* Parked for a SelCall tone B: CTC1 stays aimed at tone A until it stops reading it, then SelCall gets the B window. */
+static void poll_a_gone(void)
+{
+	uint16_t raw = BK4819_ReadRegister(BK4819_REG_68);
+	uint16_t meas = to_dhz(raw);
+
+	if (matches(meas, s_pair->a)) {
+		s_a_gone = 0;
+		return;
+	}
+	if (++s_a_gone < A_GONE_POLLS)
+		return;
+	log_poll("endA", raw, meas, s_pair->a);
+	s_sel_next = gAppsUptimeMs;
+	s_b_until = gAppsUptimeMs + B_AFTER_A_MS;
 }
 
 static void listen_tick(void)
@@ -384,6 +406,13 @@ static void listen_tick(void)
 		s_state = S_LISTEN_A;
 		s_redraw = true;
 		tune(s_side ^ 1u);             /* hopping again, the other side first: this one just had 4.5 s */
+		return;
+	}
+	if (s_state == S_LISTEN_B && s_bin != 0xFFu && s_a_gone < A_GONE_POLLS) {
+		if ((int32_t)(gAppsUptimeMs - s_next) >= 0) {
+			s_next = gAppsUptimeMs + HOP_POLL_MS;
+			poll_a_gone();
+		}
 		return;
 	}
 	if (s_state == S_LISTEN_B && s_bin != 0xFFu) {
