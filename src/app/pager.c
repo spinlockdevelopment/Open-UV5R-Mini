@@ -15,12 +15,14 @@
  *   for up to 4 s, through most of tone B (3 of 5 pages missed on MURS 1, 2026-12-06).
  * - CTC1 matches within +/-1.05%: under half a QC2 grid step (1.377%), five times the detector's own error.
  *
- * Armed: the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 375 ms between the two
- * frequencies of the page shown (LIVE: Ln FIRE and Ga FIRE; TEST: the same pairs on MURS 1 and MURS 2) and
- * polling REG_68 from 200 ms into each dwell. A tone A match parks it on that frequency for tone B. A page: the alert beeps play on the MCU's DAC
- * (RADIO_Beep's hook; the BK4819 is not touched), then gVfo is lent the paged frequency and the radio given back to
- * its normal squelch, so the voice after the tones is heard. = arms / turns off, UP / DOWN pick LIVE / TEST, MENU
- * acknowledges and re-arms. Every tone heard is logged on the cable with its frequency (SERIAL feature). */
+ * Three modes per page (FIRE: Ln FIRE and Ga FIRE; TEST: the same pairs on MURS 1 and MURS 2):
+ * - WAITING (grey): the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 375 ms between the
+ *   page's two frequencies and polling REG_68 from 200 ms into each dwell. A tone A match parks it there for tone B.
+ * - OPEN (blue): a plain dual watch on the two frequencies, the radio's own squelch, gVfo lent; no tone decoding.
+ * - ACTIVE (green): a page. The alert beeps play on the MCU's DAC (RADIO_Beep's hook; the BK4819 is not touched), then
+ *   gVfo is lent the paged frequency alone and the radio given back to its normal squelch, so the voice is heard.
+ * = goes WAITING -> OPEN -> WAITING, and from ACTIVE back to WAITING (MENU too). UP / DOWN pick FIRE / TEST.
+ * Every tone heard is logged on the cable with its frequency (SERIAL feature). */
 #include "app/apps.h"
 #if APP_PAGER_ENABLE
 #include <stddef.h>
@@ -30,6 +32,7 @@
 #include "driver/bk4819.h"
 #include "driver/st7735s.h"
 #include "module/feature.h"
+#include "radio/dualwatch.h"
 #include "radio/radio.h"
 #include "ui/helper.h"
 #include "ui/screen_main.h"
@@ -57,7 +60,7 @@ static const uint16_t REG09_STOCK[16] = { 0x006F, 0x106B, 0x2067, 0x3062, 0x4050
                                           0x8041, 0x9037, 0xA025, 0xB017, 0xC0E4, 0xD0CB, 0xE0B5, 0xF09F };
 
 /* Two pages of two frequencies each; the receiver hops between a page's two while it waits for a tone A, and parks on
- * the one that matched. LIVE is the fire channels on A and B, TEST the same two tone pairs on MURS 1 and MURS 2, which
+ * the one that matched. FIRE is the fire channels on A and B, TEST the same two tone pairs on MURS 1 and MURS 2, which
  * the bench may transmit on (Ln FIRE's tone B goes to SelCall, Ga FIRE's both to CTC1). Receive only on all four. */
 /* The wake-up, one pattern per pair so the ear tells them apart: each step a beep of BEEP_ON_MS (REST a silent step),
  * BEEP_GAP_MS apart. LN: low-high four times. GA: high-high-low three times. */
@@ -71,12 +74,12 @@ static const uint16_t BEEP_GA[] = { BEEP_HI, BEEP_HI, BEEP_LO, REST, BEEP_HI, BE
 
 typedef struct { uint32_t freq; uint16_t a, b; const char *name; const uint16_t *beep; } Pair_t;
 static const Pair_t PAGES[2][2] = {
-	{ { 15916500u, 10924u, 12514u, "LN FIRE", BEEP_LN },    /* 1092.4 (QC2 189) + 1251.4 (194, SelCall) */
-	  { 15140000u, 10632u,  7268u, "GA FIRE", BEEP_GA } },  /* 1063.2 (162) + 726.8 (155), inferred from the grid */
-	{ { 15182000u, 10924u, 12514u, "MURS1=LN", BEEP_LN },   /* LIVE's pairs in LIVE's order, on frequencies we may */
-	  { 15188000u, 10632u,  7268u, "MURS2=GA", BEEP_GA } }, /* transmit on: a TEST page is a LIVE page */
+	{ { 15916500u, 10924u, 12514u, "LINCOLN FIRE", BEEP_LN },   /* 1092.4 (QC2 189) + 1251.4 (194, SelCall) */
+	  { 15140000u, 10632u,  7268u, "GASTON FIRE", BEEP_GA } },  /* 1063.2 (162) + 726.8 (155), inferred from the grid */
+	{ { 15182000u, 10924u, 12514u, "MURS1 LINCOLN", BEEP_LN },  /* FIRE's pairs in FIRE's order, on frequencies we */
+	  { 15188000u, 10632u,  7268u, "MURS2 GASTON", BEEP_GA } }, /* may transmit on: a TEST page is a FIRE page */
 };
-static const char *const PAGE_NAME[2] = { "LIVE", "TEST" };
+static const char *const PAGE_NAME[2] = { "FIRE", "TEST" };
 static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 
 #define POLL_MS     250u            /* parked on one frequency (tone B) */
@@ -90,7 +93,8 @@ static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 #define BEEP_ON_MS  70u
 #define BEEP_GAP_MS 30u
 
-enum { S_OFF, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };
+enum { S_OPEN, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };   /* OPEN; WAITING = LISTEN_A/B; ACTIVE = BEEPING/ALERT */
+#define OPEN_DWELL_MS 250u          /* OPEN: this long on each side without a signal (dual watch's peek, a bit longer) */
 
 static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
 static const SerialFeature_t *s_se;
@@ -99,7 +103,7 @@ static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only;
 static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
-static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at;
+static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at, s_tuned_at;
 
 static void log_line(const char *t)
 {
@@ -206,6 +210,20 @@ static void vfo_back(void)
 	s_vfo_lent = false;
 }
 
+/* gVfo lent a page frequency for the radio's own squelch; RADIO_Apply'd by the caller (or by RADIO_ProbeEnd) */
+static void vfo_lend(uint32_t f)
+{
+	if (!s_vfo_lent) {
+		s_keep_freq = gVfo.freq;
+		s_keep_tone = gVfo.rx_tone;
+		s_keep_rx_only = gVfo.rx_only;
+		s_vfo_lent = true;
+	}
+	gVfo.freq = f;
+	gVfo.rx_tone = 0;                  /* carrier squelch: a page's voice has no tone of ours */
+	gVfo.rx_only = true;               /* a fire frequency: never a transmitter here, whatever the build */
+}
+
 /* The chip's detectors back to the radio's: the stock coefficient table, SelCall off. */
 static void detectors_off(void)
 {
@@ -257,16 +275,7 @@ static void arm(void)
 	s_tag = 0;
 	tune(0);
 	s_redraw = true;
-	log_line(s_page ? "PAGER armed TEST\n" : "PAGER armed LIVE\n");
-}
-
-/* = : no decoding, the speaker stays off; the receiver is still ours */
-static void off(void)
-{
-	detectors_off();
-	s_state = S_OFF;
-	log_line("PAGER off\n");
-	s_redraw = true;
+	log_line(s_page ? "PAGER armed TEST\n" : "PAGER armed FIRE\n");
 }
 
 /* Give the chip back to the radio: RADIO_Apply (via ProbeEnd) on gVfo. */
@@ -276,6 +285,39 @@ static void release(void)
 	if (s_probing)
 		RADIO_ProbeEnd();
 	s_probing = false;
+}
+
+/* OPEN side: the radio's own receive on it, the squelch deciding; DW_SETTLE_MS before its carrier counts */
+static void open_tune(uint8_t side)
+{
+	s_side = side;
+	s_pair = &PAGES[s_page][side];
+	vfo_lend(s_pair->freq);
+	RADIO_Apply();
+	s_tuned_at = gAppsUptimeMs;
+	s_hop_at = gAppsUptimeMs + OPEN_DWELL_MS;
+}
+
+/* = from WAITING: no decoding, a plain dual watch on the page's two frequencies with the speaker on */
+static void open_mode(void)
+{
+	vfo_lend(PAGES[s_page][0].freq);   /* first, so RADIO_ProbeEnd's RADIO_Apply lands on the page */
+	release();
+	s_state = S_OPEN;
+	open_tune(0);
+	log_line(s_page ? "PAGER open TEST\n" : "PAGER open FIRE\n");
+	s_redraw = true;
+}
+
+/* a carrier holds the side until it has been gone DW_HANG_MS, as the radio's dual watch */
+static void open_tick(void)
+{
+	uint32_t now = gAppsUptimeMs;
+
+	if (now - s_tuned_at >= DW_SETTLE_MS && RADIO_Carrier())
+		s_hop_at = now + DW_HANG_MS;
+	if ((int32_t)(now - s_hop_at) >= 0)
+		open_tune(s_side ^ 1u);
 }
 
 static void page(char tag)
@@ -439,15 +481,7 @@ static void beep_tick(void)
 	if ((int32_t)(gAppsUptimeMs - s_beep_at) < 0)
 		return;
 	if (hz == END) {
-		if (!s_vfo_lent) {
-			s_keep_freq = gVfo.freq;
-			s_keep_tone = gVfo.rx_tone;
-			s_keep_rx_only = gVfo.rx_only;
-			s_vfo_lent = true;
-		}
-		gVfo.freq = s_pair->freq;
-		gVfo.rx_tone = 0;              /* carrier squelch: a page's voice has no tone of ours */
-		gVfo.rx_only = true;           /* a fire frequency: never a transmitter here, whatever the build */
+		vfo_lend(s_pair->freq);        /* the paged frequency alone */
 		release();                     /* back to RADIO_Apply: normal squelch, the speaker opens on a signal */
 		s_state = S_ALERT;
 		log_freq("audio open", s_pair->freq);
@@ -470,32 +504,28 @@ static uint8_t centre(const char *t, uint8_t scale)
 	return (uint8_t)((LCD_WIDTH - n * 6u * scale) / 2u);
 }
 
-/* LIVE or TEST large, the two channels under it, one state line, = at the bottom. UP / DOWN switch the page. */
+/* FIRE or TEST large, the two channels under it (ACTIVE: the paged one alone), the mode in its colour, = at the bottom.
+ * WAITING grey, OPEN blue, ACTIVE green; UP / DOWN switch the page. */
 static void draw(bool full)
 {
-	char b[22], *o = b;
-	bool paged = s_state >= S_BEEPING;
-	uint16_t big = paged ? COLOR_RX : s_state == S_OFF ? COLOR_DIM : COLOR_ACCENT;
+	bool active = s_state >= S_BEEPING;
+	uint16_t col = active ? COLOR_RX : s_state == S_OPEN ? COLOR_ACCENT : COLOR_DIM;
+	const char *sub = active ? s_pair->name : PAGE_SUB[s_page];
+	const char *mode = active ? "ACTIVE" : s_state == S_OPEN ? "OPEN" : "WAITING";
+	const char *note = s_tag == 'T' && active ? "* TEST PAGE" : s_state == S_LISTEN_B ? "TONE A HEARD" : "";
 
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
 		UI_TitleBar("PAGER", "RX ONLY");
-		UI_PrintString("= ARM/OFF", centre("= ARM/OFF", 1), 116, COLOR_DIM, COLOR_BG, 1);
+		UI_PrintString("= WAITING/OPEN", centre("= WAITING/OPEN", 1), 116, COLOR_DIM, COLOR_BG, 1);
 	}
-	UI_PrintString(PAGE_NAME[s_page], centre(PAGE_NAME[s_page], 4), 24, big, COLOR_BG, 4);
+	UI_PrintString(PAGE_NAME[s_page], centre(PAGE_NAME[s_page], 4), 24, col, COLOR_BG, 4);
 	ST7735S_FillRect(0, 62, LCD_WIDTH, 8, COLOR_BG);
-	UI_PrintString(PAGE_SUB[s_page], centre(PAGE_SUB[s_page], 1), 62, COLOR_TEXT, COLOR_BG, 1);
-	if (paged) {                           /* "LN FIRE PAGE": which pair woke it */
-		o = put_s(o, s_pair->name);
-		o = put_s(o, s_tag == 'T' ? " TEST" : " PAGE");
-	} else
-		o = put_s(o, s_state == S_OFF ? "OFF" : s_state == S_LISTEN_B ? "TONE A, WAIT B" : "LISTENING");
-	*o = 0;
-	ST7735S_FillRect(0, 80, LCD_WIDTH, 8, COLOR_BG);
-	UI_PrintString(b, centre(b, 1), 80, paged ? COLOR_RX : COLOR_TEXT, COLOR_BG, 1);
-	ST7735S_FillRect(0, 96, LCD_WIDTH, 8, COLOR_BG);
-	if (s_state == S_ALERT)
-		UI_PrintString("MENU ACK", centre("MENU ACK", 1), 96, COLOR_DIM, COLOR_BG, 1);
+	UI_PrintString(sub, centre(sub, 1), 62, COLOR_TEXT, COLOR_BG, 1);
+	ST7735S_FillRect(0, 78, LCD_WIDTH, 16, COLOR_BG);
+	UI_PrintString(mode, centre(mode, 2), 78, col, COLOR_BG, 2);
+	ST7735S_FillRect(0, 100, LCD_WIDTH, 8, COLOR_BG);
+	UI_PrintString(note, centre(note, 1), 100, COLOR_DIM, COLOR_BG, 1);
 }
 
 static void enter(void)
@@ -507,7 +537,7 @@ static void enter(void)
 	s_probing = false;
 	s_vfo_lent = false;
 	if (s_page > 1)
-		s_page = 0;                    /* LIVE at power-on; kept while the app's RAM is */
+		s_page = 0;                    /* FIRE at power-on; kept while the app's RAM is */
 	arm();
 	s_redraw = true;
 }
@@ -515,11 +545,11 @@ static void enter(void)
 static void leave(void)
 {
 	release();
-	if (s_vfo_lent) {                  /* left during an alert: the radio back on its own frequency */
+	if (s_vfo_lent) {                  /* left OPEN or ACTIVE: the radio back on its own frequency */
 		vfo_back();
 		RADIO_Apply();
 	}
-	s_state = S_OFF;
+	s_state = S_OPEN;
 	if (s_se)
 		s_se->release();
 	s_se = 0;
@@ -529,9 +559,9 @@ static AppsResult_t key(KEY_Code_t k)
 {
 	if (k == KEY_ACT_EXIT)
 		return PAGER_ONLY ? APPS_STAY : APPS_EXIT;   /* pager only: nowhere else to go */
-	if (k == KEY_EQUALS) {             /* arm / off; from an alert it re-arms, as MENU */
+	if (k == KEY_EQUALS) {             /* WAITING -> OPEN -> WAITING; ACTIVE -> WAITING, as MENU */
 		if (s_state == S_LISTEN_A || s_state == S_LISTEN_B)
-			off();
+			open_mode();
 		else {
 			if (s_state == S_BEEPING)
 				detectors_off();
@@ -540,13 +570,12 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	}
 	if ((k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_state != S_BEEPING && s_state != S_ALERT) {
-		uint8_t want = k == KEY_ACT_DOWN;   /* UP LIVE, DOWN TEST */
+		uint8_t want = k == KEY_ACT_DOWN;   /* UP FIRE, DOWN TEST */
 		if (want != s_page) {
 			s_page = want;
-			if (s_state == S_OFF) {
-				s_side = 0;
-				s_redraw = true;
-			} else
+			if (s_state == S_OPEN)
+				open_mode();
+			else
 				arm();
 		}
 		return APPS_STAY;
@@ -569,6 +598,8 @@ static AppsResult_t tick(bool full)
 {
 	if (s_state == S_LISTEN_A || s_state == S_LISTEN_B)
 		listen_tick();
+	else if (s_state == S_OPEN)
+		open_tick();
 	else if (s_state == S_BEEPING)
 		beep_tick();
 	if (full || s_redraw) {
@@ -582,5 +613,5 @@ static bool own_rx(void) { return true; }   /* the receiver is ours: dual watch 
 
 /* Pager only: PTT stays here (ptt_stays), and the build has no transmitter, so it is refused with a beep. */
 const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, PAGER_ONLY,
-	"TWO-TONE PAGER\nLIVE LN/GA FIRE\nTEST M1=LN  M2=GA\n=       ARM / OFF\nUP/DOWN LIVE / TEST\nMENU    ACK, RE-ARM\n*       TEST PAGE", own_rx };
+	"TWO-TONE PAGER\nFIRE LN/GA FIRE\nTEST M1=LN  M2=GA\n=   WAITING / OPEN\nUP/DOWN FIRE / TEST\nMENU    BACK TO WAIT\n*       TEST PAGE", own_rx };
 #endif
