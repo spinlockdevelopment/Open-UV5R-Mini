@@ -23,13 +23,17 @@
  *   tone A match takes the receiver back (muted) for tone B exactly as WAITING does; no B returns to OPEN.
  * - ACTIVE (green): a page. The alert beeps play on the MCU's DAC (RADIO_Beep's hook; the BK4819 is not touched), then
  *   gVfo is lent the paged frequency alone and the radio given back to its normal squelch, so the voice is heard.
- * = goes WAITING -> OPEN -> WAITING, and from ACTIVE back to WAITING (MENU too). UP / DOWN pick FIRE / TEST.
+ * = goes WAITING -> OPEN -> WAITING, and from ACTIVE back to WAITING (MENU too). Test mode, off at power-on: DOWN held
+ * 3 s turns it on or off (read from the input feature's down(), since key() only reports a hold at 500 ms; UP+DOWN
+ * together scan as no key: one keypad row). With it on, UP / DOWN pick FIRE / TEST and * held 3 s fires a test page;
+ * off, only FIRE and no test page.
  * Every tone heard is logged on the cable with its frequency (SERIAL feature). */
 #include "app/apps.h"
 #if APP_PAGER_ENABLE
 #include <stddef.h>
 #include "app/app.h"
 #include "app/keys.h"
+#include "app/input.h"
 #include "app/serial.h"
 #include "driver/bk4819.h"
 #include "driver/st7735s.h"
@@ -99,8 +103,12 @@ enum { S_OPEN, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };   /* OPEN; WAITING 
 
 static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
 static const SerialFeature_t *s_se;
+static const InputFeature_t  *s_in;   /* held keys, for the 3 s holds; 0: no holds (nor test mode) */
 static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side, s_a_gone;
-static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only, s_from_open;
+static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only, s_from_open, s_test, s_hold_done;
+static uint8_t  s_hold_key = KEY_INVALID;
+static uint32_t s_hold_at;
+#define HOLD_MS 3000u                  /* DOWN: test mode on / off; * (test mode only): a test page */
 static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
@@ -263,6 +271,8 @@ static void tune(uint8_t side)
 /* Hold the receiver, muted, hopping between the page's two frequencies, the detectors set up for tone A. */
 static void arm(void)
 {
+	if (!s_test)
+		s_page = 0;                    /* TEST only in test mode */
 	vfo_back();
 	if (!s_probing) {
 		RADIO_ProbeBegin();
@@ -305,6 +315,8 @@ static void open_tune(uint8_t side)
 /* = from WAITING: no decoding, a plain dual watch on the page's two frequencies with the speaker on */
 static void open_mode(void)
 {
+	if (!s_test)
+		s_page = 0;
 	vfo_lend(PAGES[s_page][0].freq);   /* first, so RADIO_ProbeEnd's RADIO_Apply lands on the page */
 	release();
 	s_state = S_OPEN;
@@ -550,7 +562,9 @@ static void draw(bool full)
 	uint16_t col = active ? COLOR_RX : open ? COLOR_ACCENT : COLOR_DIM;
 	const char *sub = active ? s_pair->name : PAGE_SUB[s_page];
 	const char *mode = active ? "ACTIVE" : open ? "OPEN" : "WAITING";
-	const char *note = s_tag == 'T' && active ? "* TEST PAGE" : s_state == S_LISTEN_B ? "TONE A HEARD" : "";
+	bool tm = s_test && !(s_tag == 'T' && active) && s_state != S_LISTEN_B;   /* the note is TEST MODE, in yellow */
+	const char *note = s_tag == 'T' && active ? "* TEST PAGE" : s_state == S_LISTEN_B ? "TONE A HEARD"
+	                   : tm ? "TEST MODE" : "";
 
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
@@ -563,7 +577,7 @@ static void draw(bool full)
 	ST7735S_FillRect(0, 78, LCD_WIDTH, 16, COLOR_BG);
 	UI_PrintString(mode, centre(mode, 2), 78, col, COLOR_BG, 2);
 	ST7735S_FillRect(0, 100, LCD_WIDTH, 8, COLOR_BG);
-	UI_PrintString(note, centre(note, 1), 100, COLOR_DIM, COLOR_BG, 1);
+	UI_PrintString(note, centre(note, 1), 100, tm ? COLOR_WARN : COLOR_DIM, COLOR_BG, 1);
 }
 
 static void enter(void)
@@ -571,7 +585,12 @@ static void enter(void)
 	const SerialFeature_t *f = (const SerialFeature_t *)SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_REV);
 	const uint16_t need = (uint16_t)(offsetof(SerialFeature_t, release) + sizeof(f->release));
 
+	const InputFeature_t *in = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
+
 	s_se = f && f->size >= need && f->claim() ? f : 0;
+	s_in = in && in->size >= (uint16_t)(offsetof(InputFeature_t, down) + sizeof(in->down)) ? in : 0;
+	s_test = false;                    /* field use: FIRE only until DOWN is held */
+	s_hold_key = KEY_INVALID;
 	s_probing = false;
 	s_vfo_lent = false;
 	if (s_page > 1)
@@ -607,7 +626,7 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		return APPS_STAY;
 	}
-	if ((k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_state != S_BEEPING && s_state != S_ALERT) {
+	if (s_test && (k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_state != S_BEEPING && s_state != S_ALERT) {
 		uint8_t want = k == KEY_ACT_DOWN;   /* UP FIRE, DOWN TEST */
 		if (want != s_page) {
 			s_page = want;
@@ -616,11 +635,6 @@ static AppsResult_t key(KEY_Code_t k)
 			else
 				arm();
 		}
-		return APPS_STAY;
-	}
-	if (k == KEY_STAR && (s_state == S_LISTEN_A || s_state == S_LISTEN_B)) {
-		s_meas = 0;                     /* a test page: the beeps and the audio handover, no RF needed */
-		page('T');
 		return APPS_STAY;
 	}
 	if (k == KEY_MENU && (s_state == S_ALERT || s_state == S_BEEPING)) {
@@ -632,8 +646,44 @@ static AppsResult_t key(KEY_Code_t k)
 	return APPS_STAY;
 }
 
+/* A 3 s hold of DOWN (test mode on / off) or * (a test page, test mode only), once per hold. */
+static void hold_act(uint8_t k)
+{
+	if (k == KEY_DOWN) {
+		s_test = !s_test;
+		log_line(s_test ? "PAGER test mode on\n" : "PAGER test mode off\n");
+		RADIO_Beep(s_test ? BEEP_HI : BEEP_LO, 150u);
+		if (!s_test && s_page && s_state != S_BEEPING && s_state != S_ALERT) {
+			if (s_state == S_OPEN)
+				open_mode();           /* back to FIRE (s_page = 0 there) */
+			else
+				arm();
+		}
+		s_redraw = true;
+	} else if (s_test && (s_state == S_LISTEN_A || s_state == S_LISTEN_B || s_state == S_OPEN)) {
+		s_meas = 0;                    /* a test page: the beeps and the audio handover, no RF needed */
+		page('T');
+	}
+}
+
+static void hold_tick(void)
+{
+	uint32_t d = s_in ? s_in->down() : 0;
+	uint8_t k = d & INPUT_BIT(KEY_DOWN) ? KEY_DOWN : d & INPUT_BIT(KEY_STAR) ? KEY_STAR : KEY_INVALID;
+
+	if (k != s_hold_key) {
+		s_hold_key = k;
+		s_hold_at = gAppsUptimeMs;
+		s_hold_done = false;
+	} else if (k != KEY_INVALID && !s_hold_done && gAppsUptimeMs - s_hold_at >= HOLD_MS) {
+		s_hold_done = true;
+		hold_act(k);
+	}
+}
+
 static AppsResult_t tick(bool full)
 {
+	hold_tick();
 	if (s_state == S_LISTEN_A || s_state == S_LISTEN_B)
 		listen_tick();
 	else if (s_state == S_OPEN)
@@ -651,5 +701,5 @@ static bool own_rx(void) { return true; }   /* the receiver is ours: dual watch 
 
 /* Pager only: PTT stays here (ptt_stays), and the build has no transmitter, so it is refused with a beep. */
 const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, PAGER_ONLY,
-	"TWO-TONE PAGER\nFIRE LN/GA FIRE\nTEST M1=LN  M2=GA\n=   WAITING / OPEN\nUP/DOWN FIRE / TEST\nMENU    BACK TO WAIT\n*       TEST PAGE", own_rx };
+	"TWO-TONE PAGER\nFIRE LN/GA FIRE\n=   WAITING / OPEN\nMENU    BACK TO WAIT\nDOWN 3S TEST MODE\n TEST: UP/DN FIRE/TEST\n TEST: * 3S TEST PAGE", own_rx };
 #endif
