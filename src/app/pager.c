@@ -18,7 +18,9 @@
  * Three modes per page (FIRE: Ln FIRE and Ga FIRE; TEST: the same pairs on MURS 1 and MURS 2):
  * - WAITING (grey): the receiver held by the app (RADIO_Probe*), the speaker muted, hopping every 375 ms between the
  *   page's two frequencies and polling REG_68 from 200 ms into each dwell. A tone A match parks it there for tone B.
- * - OPEN (blue): a plain dual watch on the two frequencies, the radio's own squelch, gVfo lent; no tone decoding.
+ * - OPEN (blue): a dual watch on the two frequencies, the radio's own squelch, gVfo lent, and still decoding: after
+ *   each retune (RADIO_Apply turns CTC1 off) CTC1 is aimed at that side's tone A and REG_68 polled as in WAITING. A
+ *   tone A match takes the receiver back (muted) for tone B exactly as WAITING does; no B returns to OPEN.
  * - ACTIVE (green): a page. The alert beeps play on the MCU's DAC (RADIO_Beep's hook; the BK4819 is not touched), then
  *   gVfo is lent the paged frequency alone and the radio given back to its normal squelch, so the voice is heard.
  * = goes WAITING -> OPEN -> WAITING, and from ACTIVE back to WAITING (MENU too). UP / DOWN pick FIRE / TEST.
@@ -94,12 +96,11 @@ static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 #define BEEP_GAP_MS 30u
 
 enum { S_OPEN, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };   /* OPEN; WAITING = LISTEN_A/B; ACTIVE = BEEPING/ALERT */
-#define OPEN_DWELL_MS 250u          /* OPEN: this long on each side without a signal (dual watch's peek, a bit longer) */
 
 static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
 static const SerialFeature_t *s_se;
 static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side, s_a_gone;
-static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only;
+static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only, s_from_open;
 static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
@@ -271,6 +272,7 @@ static void arm(void)
 	RADIO_ProbeListen(0);                       /* ... and the speaker off again, the receiver left running */
 	sel_load();
 	s_state = S_LISTEN_A;
+	s_from_open = false;
 	s_meas = 0;
 	s_tag = 0;
 	tune(0);
@@ -293,9 +295,11 @@ static void open_tune(uint8_t side)
 	s_side = side;
 	s_pair = &PAGES[s_page][side];
 	vfo_lend(s_pair->freq);
-	RADIO_Apply();
+	RADIO_Apply();                     /* REG_51 = 0 (no receive tone): CTC1 aimed again below */
+	aim(s_pair->a);
 	s_tuned_at = gAppsUptimeMs;
-	s_hop_at = gAppsUptimeMs + OPEN_DWELL_MS;
+	s_next = gAppsUptimeMs + SETTLE_MS;
+	s_hop_at = gAppsUptimeMs + DWELL_MS;   /* WAITING's dwell: a 1 s tone A spans one whole dwell per side */
 }
 
 /* = from WAITING: no decoding, a plain dual watch on the page's two frequencies with the speaker on */
@@ -304,18 +308,41 @@ static void open_mode(void)
 	vfo_lend(PAGES[s_page][0].freq);   /* first, so RADIO_ProbeEnd's RADIO_Apply lands on the page */
 	release();
 	s_state = S_OPEN;
+	s_from_open = false;
 	open_tune(0);
 	log_line(s_page ? "PAGER open TEST\n" : "PAGER open FIRE\n");
 	s_redraw = true;
 }
 
-/* a carrier holds the side until it has been gone DW_HANG_MS, as the radio's dual watch */
+static void wait_b(void);
+static void log_poll(const char *what, uint16_t raw, uint16_t meas, uint16_t want);
+
+/* a carrier holds the side until it has been gone DW_HANG_MS, as the radio's dual watch; tone A polled meanwhile */
 static void open_tick(void)
 {
 	uint32_t now = gAppsUptimeMs;
 
 	if (now - s_tuned_at >= DW_SETTLE_MS && RADIO_Carrier())
 		s_hop_at = now + DW_HANG_MS;
+	if ((int32_t)(now - s_next) >= 0) {
+		uint16_t raw = BK4819_ReadRegister(BK4819_REG_68);
+		uint16_t meas = to_dhz(raw);
+
+		s_next = now + HOP_POLL_MS;
+		if (matches(meas, s_pair->a)) {    /* tone A: the receiver back, muted, parked here for tone B */
+			s_meas = meas;
+			log_poll("openA", raw, meas, s_pair->a);
+			RADIO_ProbeBegin();
+			s_probing = true;
+			RADIO_ProbeListen(s_pair->freq);
+			RADIO_ProbeListen(0);
+			sel_load();
+			tune(s_side);
+			s_from_open = true;
+			wait_b();
+			return;
+		}
+	}
 	if ((int32_t)(now - s_hop_at) >= 0)
 		open_tune(s_side ^ 1u);
 }
@@ -390,6 +417,21 @@ static void poll_sel(void)
 		page('B');
 }
 
+/* tone A matched on s_pair (tuned, probing): park here for tone B */
+static void wait_b(void)
+{
+	s_tag = 'A';
+	s_state = S_LISTEN_B;              /* parked here from now: no more hops until the B window ends */
+	s_redraw = true;
+	s_b_until = gAppsUptimeMs + B_WINDOW_MS;
+	if (s_bin != 0xFFu) {              /* tone B is the SelCall block's: armed once tone A has ended */
+		s_a_gone = 0;
+		s_next = gAppsUptimeMs + HOP_POLL_MS;
+		s_sel_armed = false;
+	} else
+		aim(s_pair->b);
+}
+
 static void poll_ctc(void)
 {
 	uint16_t raw = BK4819_ReadRegister(BK4819_REG_68);
@@ -407,16 +449,7 @@ static void poll_ctc(void)
 		return;
 	}
 	if (s_state == S_LISTEN_A && s_pair->b) {
-		s_tag = 'A';
-		s_state = S_LISTEN_B;          /* parked here from now: no more hops until the B window ends */
-		s_redraw = true;
-		s_b_until = gAppsUptimeMs + B_WINDOW_MS;
-		if (s_bin != 0xFFu) {          /* tone B is the SelCall block's: armed once tone A has ended */
-			s_a_gone = 0;
-			s_next = gAppsUptimeMs + HOP_POLL_MS;
-			s_sel_armed = false;
-		} else
-			aim(s_pair->b);
+		wait_b();
 		return;
 	}
 	page(s_state == S_LISTEN_A ? 'A' : 'B');
@@ -445,6 +478,10 @@ static void listen_tick(void)
 		log_line("PAGER B window expired\n");
 		BK4819_WriteRegister(BK4819_REG_24, 0);
 		s_sel_armed = false;
+		if (s_from_open) {             /* caught in OPEN: back to listening there */
+			open_mode();
+			return;
+		}
 		s_state = S_LISTEN_A;
 		s_redraw = true;
 		tune(s_side ^ 1u);             /* hopping again, the other side first: this one just had 4.5 s */
@@ -509,9 +546,10 @@ static uint8_t centre(const char *t, uint8_t scale)
 static void draw(bool full)
 {
 	bool active = s_state >= S_BEEPING;
-	uint16_t col = active ? COLOR_RX : s_state == S_OPEN ? COLOR_ACCENT : COLOR_DIM;
+	bool open = s_state == S_OPEN || (s_state == S_LISTEN_B && s_from_open);
+	uint16_t col = active ? COLOR_RX : open ? COLOR_ACCENT : COLOR_DIM;
 	const char *sub = active ? s_pair->name : PAGE_SUB[s_page];
-	const char *mode = active ? "ACTIVE" : s_state == S_OPEN ? "OPEN" : "WAITING";
+	const char *mode = active ? "ACTIVE" : open ? "OPEN" : "WAITING";
 	const char *note = s_tag == 'T' && active ? "* TEST PAGE" : s_state == S_LISTEN_B ? "TONE A HEARD" : "";
 
 	if (full) {
