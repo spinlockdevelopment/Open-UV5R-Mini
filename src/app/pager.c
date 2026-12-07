@@ -487,7 +487,7 @@ static void poll_a_gone(void)
 static void listen_tick(void)
 {
 	if (s_state == S_LISTEN_B && (int32_t)(gAppsUptimeMs - s_b_until) >= 0) {
-		log_line("PAGER B window expired\n");
+		log_line("PAGER no B\n");
 		BK4819_WriteRegister(BK4819_REG_24, 0);
 		s_sel_armed = false;
 		if (s_from_open) {             /* caught in OPEN: back to listening there */
@@ -651,7 +651,7 @@ static void hold_act(uint8_t k)
 {
 	if (k == KEY_DOWN) {
 		s_test = !s_test;
-		log_line(s_test ? "PAGER test mode on\n" : "PAGER test mode off\n");
+		log_line(s_test ? "PAGER test on\n" : "PAGER test off\n");
 		RADIO_Beep(s_test ? BEEP_HI : BEEP_LO, 150u);
 		if (!s_test && s_page && s_state != S_BEEPING && s_state != S_ALERT) {
 			if (s_state == S_OPEN)
@@ -701,5 +701,5 @@ static bool own_rx(void) { return true; }   /* the receiver is ours: dual watch 
 
 /* Pager only: PTT stays here (ptt_stays), and the build has no transmitter, so it is refused with a beep. */
 const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, PAGER_ONLY,
-	"TWO-TONE PAGER\nFIRE LN/GA FIRE\n=   WAITING / OPEN\nMENU    BACK TO WAIT\nDOWN 3S TEST MODE\n TEST: UP/DN FIRE/TEST\n TEST: * 3S TEST PAGE", own_rx };
+	"TWO-TONE PAGER\n=  WAITING/OPEN\nDOWN 3S TEST MODE\n* 3S    TEST PAGE", own_rx };
 #endif
