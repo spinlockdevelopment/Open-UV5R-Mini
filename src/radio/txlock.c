@@ -190,6 +190,8 @@ const char *TXLOCK_Check(uint32_t f, bool low_power, bool narrow)
 {
 	const char *g = granted(f, low_power, narrow);
 
+	if (LAUNCHER)                        /* app list builds: RADIO and EMERGENCY only, whatever the mode */
+		return g && !*g ? "NO TX: RADIO/EMERG" : g;
 	if (!g || *g)
 		return g;
 	switch (s_mode) {

@@ -27,11 +27,19 @@ $(BUILD)/mod/fmradio.elf: MOD_ARGS := --defsym=APP_DEF=APP_FM --defsym=APP_AT=0x
 $(BUILD)/mod/fmradio.elf: $(BUILD)/src/app/fmradio.o
 MOD_OBJ_fmradio := $(BUILD)/src/app/fmradio.o
 
+MODULE_SRC += src/app/radioapp.c 
+ifneq ($(ENABLE_APP_RADIO),0)
+MODULE_LIST += radioapp
+endif
+$(BUILD)/mod/radioapp.elf: MOD_ARGS := --defsym=APP_DEF=APP_RADIO --defsym=APP_AT=0x01E4C000 --defsym=APP_UNITS=2 --defsym=APP_RAM=0x0002B7E0 --defsym=APP_RAM_LEN=320 --defsym=APP_ID=42 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0100
+$(BUILD)/mod/radioapp.elf: $(BUILD)/src/app/radioapp.o
+MOD_OBJ_radioapp := $(BUILD)/src/app/radioapp.o
+
 MODULE_SRC += src/app/pager.c 
 ifneq ($(ENABLE_APP_PAGER),0)
 MODULE_LIST += pager
 endif
-$(BUILD)/mod/pager.elf: MOD_ARGS := --defsym=APP_DEF=APP_PAGER --defsym=APP_AT=0x01E4B000 --defsym=APP_UNITS=2 --defsym=APP_RAM=0x0002BA60 --defsym=APP_RAM_LEN=224 --defsym=APP_ID=41 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0201
+$(BUILD)/mod/pager.elf: MOD_ARGS := --defsym=APP_DEF=APP_PAGER --defsym=APP_AT=0x01E4B000 --defsym=APP_UNITS=2 --defsym=APP_RAM=0x0002BA60 --defsym=APP_RAM_LEN=224 --defsym=APP_ID=41 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0202
 $(BUILD)/mod/pager.elf: $(BUILD)/src/app/pager.o
 MOD_OBJ_pager := $(BUILD)/src/app/pager.o
 
@@ -42,6 +50,22 @@ endif
 $(BUILD)/mod/sysinfo.elf: MOD_ARGS := --defsym=APP_DEF=APP_SYSINFO --defsym=APP_AT=0x01E3F000 --defsym=APP_UNITS=1 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=18 --defsym=APP_FLAGS=6 --defsym=APP_VER=0x0102
 $(BUILD)/mod/sysinfo.elf: $(BUILD)/src/app/sysinfo.o
 MOD_OBJ_sysinfo := $(BUILD)/src/app/sysinfo.o
+
+MODULE_SRC += src/app/launch.c 
+ifneq ($(ENABLE_APP_LAUNCH),0)
+MODULE_LIST += launch
+endif
+$(BUILD)/mod/launch.elf: MOD_ARGS := --defsym=APP_DEF=APP_LAUNCH --defsym=APP_AT=0x01E3F800 --defsym=APP_UNITS=1 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=44 --defsym=APP_FLAGS=6 --defsym=APP_VER=0x0100
+$(BUILD)/mod/launch.elf: $(BUILD)/src/app/launch.o
+MOD_OBJ_launch := $(BUILD)/src/app/launch.o
+
+MODULE_SRC += src/app/emerg.c 
+ifneq ($(ENABLE_APP_EMERG),0)
+MODULE_LIST += emerg
+endif
+$(BUILD)/mod/emerg.elf: MOD_ARGS := --defsym=APP_DEF=APP_EMERG --defsym=APP_AT=0x01E47000 --defsym=APP_UNITS=4 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=43 --defsym=APP_FLAGS=4 --defsym=APP_VER=0x0100
+$(BUILD)/mod/emerg.elf: $(BUILD)/src/app/emerg.o
+MOD_OBJ_emerg := $(BUILD)/src/app/emerg.o
 
 MODULE_SRC += src/app/taskman.c 
 ifneq ($(ENABLE_APP_TASKS),0)

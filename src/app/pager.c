@@ -615,7 +615,7 @@ static void leave(void)
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (k == KEY_ACT_EXIT)
-		return PAGER_ONLY ? APPS_STAY : APPS_EXIT;   /* pager only: nowhere else to go */
+		return PAGER_ONLY || LAUNCHER ? APPS_STAY : APPS_EXIT;   /* left only through the app list (MENU 3 s) */
 	if (k == KEY_EQUALS) {             /* WAITING -> OPEN -> WAITING; ACTIVE -> WAITING, as MENU */
 		if (s_state == S_LISTEN_A || s_state == S_LISTEN_B)
 			open_mode();
@@ -699,7 +699,7 @@ static AppsResult_t tick(bool full)
 
 static bool own_rx(void) { return true; }   /* the receiver is ours: dual watch and calls wait */
 
-/* Pager only: PTT stays here (ptt_stays), and the build has no transmitter, so it is refused with a beep. */
-const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, PAGER_ONLY,
+/* Pager only and app list builds: PTT stays here (ptt_stays) and is refused with a beep (no transmitter, or no grant). */
+const AppDef_t APP_PAGER = { "PAGER", enter, key, tick, leave, false, PAGER_ONLY || LAUNCHER,
 	"TWO-TONE PAGER\n=  WAITING/OPEN\nDOWN 3S TEST MODE\n* 3S    TEST PAGE", own_rx };
 #endif

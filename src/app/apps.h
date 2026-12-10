@@ -70,6 +70,18 @@
 #ifndef PAGER_ONLY
 #define PAGER_ONLY 0                 /* features.mk ENABLE_PAGER_ONLY: the radio boots into PAGER and stays */
 #endif
+#ifndef LAUNCHER
+#define LAUNCHER 0                   /* features.mk ENABLE_LAUNCHER: MENU held 3 s opens the app list; PAGER at power-on */
+#endif
+#ifndef APP_LAUNCH_ENABLE
+#define APP_LAUNCH_ENABLE 0
+#endif
+#ifndef APP_RADIO_ENABLE
+#define APP_RADIO_ENABLE 0
+#endif
+#ifndef APP_EMERG_ENABLE
+#define APP_EMERG_ENABLE 0
+#endif
 #ifndef APP_PAGER_ENABLE
 #define APP_PAGER_ENABLE 1
 #endif

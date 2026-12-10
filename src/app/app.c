@@ -2644,6 +2644,7 @@ static void app_leave(const AppDef_t *a)
 		if (s_bg == a)
 			bg_swap();
 	}
+	TXLOCK_Grant(TXG_NONE);              /* what it was allowed to transmit on goes with it (radio/txlock.h) */
 	/* Its contacts are the radio's again whether it has gone or gone to the background: a background app has no
 	 * contacts (app/input.c, and the owner is this app, so only its own end). What it keyed goes on only for one that
 	 * keeps running there (app/apptx.c). */
@@ -2824,6 +2825,9 @@ static void app_open(const AppDef_t *a)
 	RADIO_Monitor(false);
 	s_app_from = s_screen;
 	s_app = a;
+	/* what it may transmit on whatever the TX lock (radio/txlock.h), until app_leave: RADIO its local channels,
+	 * EMERGENCY anywhere, but its channels are rx_only until its PIN is entered */
+	TXLOCK_Grant(a == MODULES_Find(MOD_RADIO) ? TXG_LOCAL : a == MODULES_Find(MOD_EMERG) ? TXG_ANY : TXG_NONE);
 	s_call_app = 0;
 	if (s_news == a)
 		s_news = 0;
@@ -3361,6 +3365,23 @@ static bool key_holds(KEY_Code_t k)
 	                                   || (k == KEY_ACT_VM && s_key_act[K_VM]) || (k == KEY_ACT_MENU && s_key_act[K_MENU]));
 }
 
+#if LAUNCHER
+/* App list builds: MENU held 3 s anywhere opens LAUNCH (the app list), closing the open app first (key_event). */
+static bool app_frozen(void);
+
+static void launch_open(void)
+{
+	const AppDef_t *l = MODULES_Find(MOD_LAUNCH);
+
+	if (!l || s_app == l || gStock.raw[SET_KEY_LOCK] || RADIO_State() == RADIO_TX || UPD_Busy() || (s_app && app_frozen()))
+		return;                          /* not with the keys locked, on the air, updating or in a call */
+	if (s_app)
+		app_close(APPS_EXIT);
+	app_open(l);
+	s_wait_release = true;               /* the MENU still held is not a press in the list */
+}
+#endif
+
 static KEY_Code_t key_event(void)
 {
 	static KEY_Code_t last = KEY_INVALID, queued = KEY_INVALID, cand = KEY_INVALID;
@@ -3414,6 +3435,13 @@ static KEY_Code_t key_event(void)
 	held = (uint16_t)(held + APP_TICK_MS < 60000u ? held + APP_TICK_MS : 60000u);
 	if (RADIO_State() == RADIO_TX)
 		fired = true;                        /* a key held for its DTMF tone does nothing when let go */
+#if LAUNCHER
+	if (k == KEY_MENU && held >= 3000u && held < 3000u + APP_TICK_MS) {   /* once per hold: held stops at 60 s */
+		fired = true;
+		launch_open();
+		return KEY_INVALID;
+	}
+#endif
 	if ((k == KEY_ACT_UP || k == KEY_ACT_DOWN) && held >= 500u) {   /* repeat after 0.5 s, 10 a second */
 		if ((rep = (uint16_t)(rep + APP_TICK_MS)) >= 100u) {
 			rep = (uint16_t)(rep - 100u);
@@ -4036,7 +4064,10 @@ void APP_Init(void)
 		s_wait_release = true;               /* the = still held is not a press */
 		go(SCREEN_MENU);
 	}
-#if APP_FM_ENABLE && FM_DEV_AUTOSTART
+#if LAUNCHER
+	else if (!CRASH_Safe() && MODULES_Find(MOD_PAGER))   /* app list builds: PAGER at power-on (not after a crash) */
+		app_open(MODULES_Find(MOD_PAGER));
+#elif APP_FM_ENABLE && FM_DEV_AUTOSTART
 	else if (MODULES_Find(MOD_FMRADIO))
 		app_open(MODULES_Find(MOD_FMRADIO));
 #endif
@@ -5065,8 +5096,10 @@ void APP_Tick(void)
 	ptt_b = ptt_b && !INPUT_Taken(INPUT_BIT(INPUT_PTT_B));
 #endif
 	ptt = ptt_a || ptt_b;
-	if (ptt && s_screen == SCREEN_APP && s_app && s_call_ms && !s_ptt_down && !RADIO_Probing())
+	if (ptt && s_screen == SCREEN_APP && s_app && s_call_ms && !s_ptt_down && !RADIO_Probing()) {
 		s_ptt_call = true;               /* answering a call shown on the app's bar: each PTT its side, the app stays */
+		TXLOCK_Grant(TXG_NONE);          /* the other side is not the app's channel: its grant is not for it */
+	}
 	if (s_ptt_call)
 		;
 	else if (ptt && s_screen == SCREEN_APP && s_app && s_app->ptt_stays)
@@ -5451,7 +5484,7 @@ void APP_Tick(void)
 #endif
 		/* every screen sleeps the same way (Sean, 2026-11-27); an app keeps running with its screen off */
 		/* pager only: never asleep, whose duty cycle would leave the receiver off 3 s in 3.2 and miss a page */
-		sleep_tick(PAGER_ONLY || RF_SessionActive() || UPD_KeepsLight() || ptt || s_key_held != KEY_INVALID || RADIO_State() != RADIO_RX || SCAN_Active() || s_tscan
+		sleep_tick(PAGER_ONLY || (LAUNCHER && s_app && s_app == MODULES_Find(MOD_PAGER)) || RF_SessionActive() || UPD_KeepsLight() || ptt || s_key_held != KEY_INVALID || RADIO_State() != RADIO_RX || SCAN_Active() || s_tscan
 		           || s_entry_len || s_eot || s_tail_ms || saving);
 	}
 	if (s_news_ms) {

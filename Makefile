@@ -26,6 +26,14 @@ SRC := $(FW_SRC)
 # system, and one module per app, each linked on its own at its own place, then put together by src/module/image.ld.
 .DEFAULT_GOAL := all
 include src/module/modules.mk
+
+# EMERGENCY's channels and PIN from the local file (features.mk EMERGENCY_CONF; never committed)
+ifneq ($(EMERGENCY_CONF),)
+$(BUILD)/gen/emerg_conf.h: $(EMERGENCY_CONF) tools/mkemerg.py src/radio/tones.c
+	$(PYTHON) tools/mkemerg.py $(EMERGENCY_CONF) $@
+$(BUILD)/src/app/emerg.o: $(BUILD)/gen/emerg_conf.h
+$(BUILD)/src/app/emerg.o: CFLAGS += -I$(BUILD)/gen
+endif
 SYS_SRC := $(filter-out $(MODULE_SRC) src/update/update.c src/update/update_radio.c,$(FW_SRC))
 SYS_ASM := src/start.S src/module/api.S
 CORE_SRC := src/core/core.c src/patch/patch.c src/update/update.c src/update/update_radio.c src/app/scratch.c \

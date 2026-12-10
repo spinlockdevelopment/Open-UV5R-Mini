@@ -222,6 +222,7 @@ fn SYS_Feature
 # TIMER's clocks as the system keeps them while the app is closed (app/apps.h)
 fn APP_TimerGet
 
+
 # variables the modules may use, with the room kept for each (bytes)
 var gAppTickMs 4
 var gAppsUptimeMs 4
@@ -263,11 +264,11 @@ gap 1 0    # was CHANNELS (id 5): an app of the apps repo now
 module fmradio   0 4    512   FM         radio  2.0  -    # FM RADIO: part of the system until 1.0.21; in APRS's place (id 6, an app of the apps repo now)
 gap 2 1152   # the rest of APRS's place
 gap 4 160    # was SUBGHZ (id 7): an app of the apps repo now
-gap 2 320    # was MORSE (id 8): an app of the apps repo now
+module radioapp 42 2  320     RADIO      radio  1.0  -    # fork-only: RADIO, the 9 local channels (MURS, GMRS, FRS) in MORSE's place and RAM
 gap 1 0    # was HAMREF (id 24): an app of the apps repo now
 gap 0 64     # was BREAKOUT's RAM; HAM REF has its place (it had one that is in the run slot now)
 gap 1 256    # was CW BEACON: free
-module pager    41 2    224     PAGER      radio  2.1  -    # fork-only: two-tone pager in FCOPY's empty place and RAM (id 41 is new: no id comes back)
+module pager    41 2    224     PAGER      radio  2.2  -    # fork-only: two-tone pager in FCOPY's empty place and RAM (id 41 is new: no id comes back)
 gap 1 0    # was SNAKE (id 12): an app of the apps repo now
 gap 4 0    # was BTSCAN (id 13): an app of the apps repo now
 gap 1 96    # was BTBEACON (id 14): an app of the apps repo now
@@ -275,10 +276,10 @@ gap 1 384    # was BTSERIAL (id 15): an app of the apps repo now
 gap 1 96    # was BTCHIRP (id 16): an app of the apps repo now
 gap 1 0    # was BTINFO (id 17): an app of the apps repo now
 module sysinfo   18 1      0     SYSINFO    hidden 1.2  -
-gap 1 0    # was WATERFALL (id 19): an app of the apps repo now
+module launch   44 1      0     LAUNCH     hidden 1.0  -    # fork-only: the app list of a 3 s MENU hold, in WATERFALL's place
 gap 1 0    # was FREQLIST (id 20): an app of the apps repo now
 gap 1 0    # was MARINE (id 21): an app of the apps repo now
 gap 1 0      # was ANTENNA: free
 gap 1 64    # was TIMER (id 23): an app of the apps repo now
-gap 4 0    # was TEXT (id 28): an app of the apps repo now
+module emerg    43 4      0     EMERG      radio  1.0  -    # fork-only: EMERGENCY, channels from a local file (EMERGENCY_CONF), in TEXT's place
 module taskman  40 2      0     TASKS      hidden 1.0  -    # in FINDHUB's place (id 27, an app of the apps repo now); was part of the system until 1.0.19

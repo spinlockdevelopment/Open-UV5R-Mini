@@ -26,6 +26,9 @@
 #ifndef TXLOCK_REGION
 #define TXLOCK_REGION 0
 #endif
+#ifndef LAUNCHER
+#define LAUNCHER 0       /* features.mk ENABLE_LAUNCHER: transmit only where the open app's grant allows */
+#endif
 #ifndef TXLOCK_UNLOCK
 #define TXLOCK_UNLOCK 1
 #endif

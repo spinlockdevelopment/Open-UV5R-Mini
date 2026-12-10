@@ -130,8 +130,11 @@ ENABLE_INPUT        ?= 1
 # Pager only (branch test-decode): the radio boots into PAGER and stays there; no main screen, no menu, no apps list.
 # Receive only: transmit is compiled out, and the system apps and Bluetooth are left out. The cable UART
 # (CHIRP) and the FM block's DAC (the alert beeps) stay. 0 = the normal radio.
-ENABLE_PAGER_ONLY   ?= 1
+ENABLE_PAGER_ONLY   ?= 0
 ifeq ($(ENABLE_PAGER_ONLY),1)
+override ENABLE_LAUNCHER := 0
+override ENABLE_APP_RADIO := 0
+override ENABLE_APP_EMERG := 0
 override ENABLE_TX := 0
 override ENABLE_APP_WEATHER := 0
 override ENABLE_APP_HEARD := 0
@@ -139,6 +142,21 @@ override ENABLE_APP_SYSINFO := 0
 override ENABLE_BT_LE := 0
 override ENABLE_CW_DECODE := 0
 override ENABLE_APP_PAGER := 1
+endif
+
+# The app list (branch apps): MENU held 3 s anywhere opens it (PAGER, RADIO, EMERGENCY, WEATHER, then the rest), and
+# the radio opens PAGER at power-on. 0 = the normal radio.
+ENABLE_LAUNCHER     ?= 1
+ENABLE_APP_LAUNCH    = $(ENABLE_LAUNCHER)
+# RADIO: the 9 local channels, receive and transmit (src/app/radioapp.c).
+ENABLE_APP_RADIO    ?= 1
+# EMERGENCY: listen-only channels with a PIN that allows transmit (src/app/emerg.c). Its channels and PIN are in a
+# local file that is never committed: EMERGENCY_CONF=<path> (format: tools/mkemerg.py). Without one it is left out.
+EMERGENCY_CONF      ?=
+ifeq ($(EMERGENCY_CONF),)
+override ENABLE_APP_EMERG := 0
+else
+ENABLE_APP_EMERG    ?= 1
 endif
 
 FEATURE_FLAGS := -DINPUT_ENABLE=$(ENABLE_INPUT) -DPROGRAM_ENABLE=$(ENABLE_CHIRP) -DPROGRAM_SCREEN_TEST=$(ENABLE_SCREEN_TEST) \
@@ -155,7 +173,8 @@ FEATURE_FLAGS := -DINPUT_ENABLE=$(ENABLE_INPUT) -DPROGRAM_ENABLE=$(ENABLE_CHIRP)
                  -DAPP_BTBEACON_ENABLE=$(ENABLE_APP_BTBEACON) -DAPP_FINDHUB_ENABLE=$(ENABLE_APP_FINDHUB) -DAPP_TEXT_ENABLE=$(ENABLE_APP_TEXT) -DAPP_BTSERIAL_ENABLE=$(ENABLE_APP_BTSERIAL) \
                  -DAPP_BTCHIRP_ENABLE=$(ENABLE_APP_BTCHIRP) -DBT_LE_ENABLE=$(ENABLE_BT_LE) -DBT_PAIRED_ONLY=$(ENABLE_BT_PAIRED_ONLY) \
                  -DDEBUGGING=$(ENABLE_DEBUGGING) -DRX_PRIORITY=$(ENABLE_RX_PRIORITY) -DCW_DECODE=$(ENABLE_CW_DECODE) -DFAST_SCAN=$(ENABLE_FAST_SCAN) -DREMOTE_ENABLE=$(ENABLE_REMOTE) \
-                 -DPAGER_ONLY=$(ENABLE_PAGER_ONLY)
+                 -DPAGER_ONLY=$(ENABLE_PAGER_ONLY) -DLAUNCHER=$(ENABLE_LAUNCHER) -DAPP_LAUNCH_ENABLE=$(ENABLE_APP_LAUNCH) \
+                 -DAPP_RADIO_ENABLE=$(ENABLE_APP_RADIO) -DAPP_EMERG_ENABLE=$(ENABLE_APP_EMERG)
 # CHIRP over the BLE serial link (the BT CHIRP app of the apps repo): the BLE backend and CHIRP programming
 ifeq ($(ENABLE_BT_LE)$(ENABLE_CHIRP),11)
 FEATURE_FLAGS += -DPROGRAM_BT=1

@@ -1,5 +1,7 @@
 /* Fork-only: the open app's TX grant (radio/txlock.c TXLOCK_Grant) against the TX lock modes. Run:
  *   gcc -std=c11 -Wall -Wextra -Werror -Isrc -o build/txlock_grant_host tests/txlock_grant_host.c src/radio/txlock.c && build/txlock_grant_host
+ * and the app list build (no transmit without a grant, whatever the mode):
+ *   the same line with -DLAUNCHER=1
  */
 #include <stdio.h>
 #include "radio/txlock.h"
@@ -20,7 +22,10 @@ int main(void)
 {
 	TXLOCK_Set(TXL_HAM, REGION_US);
 	check("HAM, no grant: MURS 1 refused", 15182000u, true, true, false);
-	check("HAM, no grant: 146.52 allowed", 14652000u, false, false, true);
+	check(LAUNCHER ? "app list, HAM, no grant: 146.52 refused" : "HAM, no grant: 146.52 allowed", 14652000u, false, false, !LAUNCHER);
+	TXLOCK_Set(TXL_UNLOCKED, REGION_US);
+	check(LAUNCHER ? "app list, UNLOCKED, no grant: 147.615 refused" : "UNLOCKED, no grant: 147.615 allowed", 14761500u, false, false, !LAUNCHER);
+	TXLOCK_Set(TXL_HAM, REGION_US);
 
 	TXLOCK_Grant(TXG_LOCAL);
 	check("LOCAL: MURS 1 narrow low", 15182000u, true, true, true);
@@ -34,6 +39,7 @@ int main(void)
 	check("LOCAL: FRS 9 narrow low", 46758750u, true, true, true);
 	check("LOCAL: Ln FIRE refused", 15916500u, true, true, false);
 	check("LOCAL: Ga FIRE refused", 15140000u, true, true, false);
+	check(LAUNCHER ? "app list, LOCAL: 146.52 (not a local channel) refused" : "LOCAL: 146.52 left to the mode (HAM)", 14652000u, false, false, !LAUNCHER);
 
 	TXLOCK_Set(TXL_LOCKED, REGION_US);
 	check("LOCKED + LOCAL: MURS 1 still the grant's", 15182000u, true, true, true);

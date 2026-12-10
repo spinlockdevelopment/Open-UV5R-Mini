@@ -8,8 +8,11 @@ enum {
 	MOD_WEATHER = 1,
 	MOD_HEARD = 2,
 	MOD_FMRADIO = 0,
+	MOD_RADIO = 42,
 	MOD_PAGER = 41,
 	MOD_SYSINFO = 18,
+	MOD_LAUNCH = 44,
+	MOD_EMERG = 43,
 	MOD_TASKS = 40,
 };
 #define MOD_RAM        0x0002A900u   /* the modules' RAM: the shared area, then each one's own */
