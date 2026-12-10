@@ -11,8 +11,10 @@ static const Range_t HAM_EU[] = { { 14400000u, 14600000u }, { 43000000u, 4400000
 static const Range_t HAM_AU[] = { { 14400000u, 14800000u }, { 42000000u, 45000000u } };   /* ACMA LCD */
 #endif
 
-static TxLock_t s_mode = TXL_HAM;
-static Region_t s_region = TXLOCK_REGIONS ? (TXLOCK_REGION ? (Region_t)TXLOCK_REGION : REGION_DEFAULT) : REGION_ITU;
+/* bytes, not enums: the system's RAM is full (AGENTS.md) */
+static uint8_t s_mode = TXL_HAM;
+static uint8_t s_grant;              /* TxGrant_t: the open app's (TXLOCK_Grant) */
+static uint8_t s_region = TXLOCK_REGIONS ? (TXLOCK_REGION ? (Region_t)TXLOCK_REGION : REGION_DEFAULT) : REGION_ITU;
 
 bool TXLOCK_RegionFixed(void)
 {
@@ -47,8 +49,8 @@ void TXLOCK_Set(TxLock_t mode, Region_t region)
 	s_mode = mode < TXL_COUNT && TXLOCK_Available(mode, region) ? mode : TXL_HAM;
 }
 
-TxLock_t TXLOCK_Mode(void) { return s_mode; }
-Region_t TXLOCK_Region(void) { return s_region; }
+TxLock_t TXLOCK_Mode(void) { return (TxLock_t)s_mode; }
+Region_t TXLOCK_Region(void) { return (Region_t)s_region; }
 
 const char *TXLOCK_RegionName(Region_t region)
 {
@@ -116,23 +118,29 @@ static int grid(uint32_t f, uint32_t base, uint32_t step, int count)
 	return n < (uint32_t)count ? (int)n : -1;
 }
 
+/* GMRS, FCC part 95E: 0 = a channel and its rules are kept; "" = not a channel; else why not. */
+static const char *gmrs(uint32_t f, bool low_power, bool narrow)
+{
+	if (grid(f, 46256250u, 2500u, 7) >= 0 || grid(f, 46255000u, 2500u, 8) >= 0)   /* 1-7, 15-22 */
+		return 0;
+	if (grid(f, 46755000u, 2500u, 8) >= 0)                                     /* repeater inputs */
+		return 0;
+	if (grid(f, 46756250u, 2500u, 7) >= 0) {                                   /* 8-14: 0.5 W, narrow */
+		if (!low_power)
+			return "GMRS 8-14: LOW PWR";
+		if (!narrow)
+			return "GMRS 8-14: NARROW";
+		return 0;
+	}
+	return "";
+}
+
 /* 0 = a channel of the local service and its rules are kept; "" = not a channel; else why not. */
 static const char *local(uint32_t f, bool low_power, bool narrow)
 {
 	switch (s_region) {
-	case REGION_US:      /* GMRS, FCC part 95E */
-		if (grid(f, 46256250u, 2500u, 7) >= 0 || grid(f, 46255000u, 2500u, 8) >= 0)   /* 1-7, 15-22 */
-			return 0;
-		if (grid(f, 46755000u, 2500u, 8) >= 0)                                     /* repeater inputs */
-			return 0;
-		if (grid(f, 46756250u, 2500u, 7) >= 0) {                                   /* 8-14: 0.5 W, narrow */
-			if (!low_power)
-				return "GMRS 8-14: LOW PWR";
-			if (!narrow)
-				return "GMRS 8-14: NARROW";
-			return 0;
-		}
-		return "";
+	case REGION_US:
+		return gmrs(f, low_power, narrow);
 	case REGION_EU:      /* PMR446: 16 channels of 12.5 kHz, 0.5 W */
 		if (grid(f, 44600625u, 1250u, 16) < 0)
 			return "";
@@ -158,8 +166,32 @@ static const char *local(uint32_t f, bool low_power, bool narrow)
 }
 #endif
 
+void TXLOCK_Grant(uint8_t grant) { s_grant = grant; }
+
+/* the open app's grant: 0 = allowed, "" = not its to allow (the mode decides), else why not */
+static const char *granted(uint32_t f, bool low_power, bool narrow)
+{
+	if (s_grant == TXG_ANY)
+		return 0;
+#if TXLOCK_REGIONS
+	if (s_grant == TXG_LOCAL) {
+		if (grid(f, 15182000u, 6000u, 3) >= 0)                                     /* MURS 1-3: 11.25 kHz, 2 W */
+			return !narrow ? "MURS: NARROW" : !low_power ? "MURS: LOW PWR" : 0;
+		return gmrs(f, low_power, narrow);
+	}
+#endif
+	(void)f;
+	(void)low_power;
+	(void)narrow;
+	return "";
+}
+
 const char *TXLOCK_Check(uint32_t f, bool low_power, bool narrow)
 {
+	const char *g = granted(f, low_power, narrow);
+
+	if (!g || *g)
+		return g;
 	switch (s_mode) {
 	case TXL_LOCKED:
 		return "TX LOCKED";

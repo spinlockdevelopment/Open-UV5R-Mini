@@ -45,6 +45,11 @@ bool        TXLOCK_RegionFixed(void);                     /* the build decides t
 bool        TXLOCK_Available(TxLock_t mode, Region_t region);
 const char *TXLOCK_ModeName(TxLock_t mode, Region_t region);
 const char *TXLOCK_RegionName(Region_t region);
+/* Fork-only: what the open app may transmit on whatever the mode (app.c app_open sets it by app, app_leave clears it). TXG_LOCAL: MURS 1-3
+ * (narrow, low power) and the US GMRS/FRS channels with their rules (RADIO). TXG_ANY: anywhere the radio has a transmit
+ * path (EMERGENCY, after its PIN). The rest of tx_refusal (radio.c: path, calibration, RX-only channel) still applies. */
+typedef enum { TXG_NONE = 0, TXG_LOCAL, TXG_ANY } TxGrant_t;
+void        TXLOCK_Grant(uint8_t grant);
 /* Why transmit on f (10 Hz) is not allowed in the current mode, or 0 if it is. */
 const char *TXLOCK_Check(uint32_t f, bool low_power, bool narrow);
 
