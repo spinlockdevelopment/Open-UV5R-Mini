@@ -153,6 +153,9 @@ ifeq ($(ENABLE_LAUNCHER),1)
 override ENABLE_APP_HEARD := 0
 override ENABLE_APP_TASKS := 0
 endif
+# The remote control's picture of the screen (src/app/monpic.c, web/remote.html). 0 = text, state and keys only, and
+# ~5.6 KB of system RAM comes back. Off in app list builds.
+ENABLE_REMOTE_PIC   ?= $(if $(filter 1,$(ENABLE_LAUNCHER)),0,1)
 # RADIO: the 9 local channels, receive and transmit (src/app/radioapp.c).
 ENABLE_APP_RADIO    ?= 1
 # EMERGENCY: listen-only channels with a PIN that allows transmit (src/app/emerg.c). Its channels and PIN are in a
@@ -179,7 +182,7 @@ FEATURE_FLAGS := -DINPUT_ENABLE=$(ENABLE_INPUT) -DPROGRAM_ENABLE=$(ENABLE_CHIRP)
                  -DAPP_BTCHIRP_ENABLE=$(ENABLE_APP_BTCHIRP) -DBT_LE_ENABLE=$(ENABLE_BT_LE) -DBT_PAIRED_ONLY=$(ENABLE_BT_PAIRED_ONLY) \
                  -DDEBUGGING=$(ENABLE_DEBUGGING) -DRX_PRIORITY=$(ENABLE_RX_PRIORITY) -DCW_DECODE=$(ENABLE_CW_DECODE) -DFAST_SCAN=$(ENABLE_FAST_SCAN) -DREMOTE_ENABLE=$(ENABLE_REMOTE) \
                  -DPAGER_ONLY=$(ENABLE_PAGER_ONLY) -DLAUNCHER=$(ENABLE_LAUNCHER) -DAPP_LAUNCH_ENABLE=$(ENABLE_APP_LAUNCH) \
-                 -DAPP_RADIO_ENABLE=$(ENABLE_APP_RADIO) -DAPP_EMERG_ENABLE=$(ENABLE_APP_EMERG)
+                 -DAPP_RADIO_ENABLE=$(ENABLE_APP_RADIO) -DAPP_EMERG_ENABLE=$(ENABLE_APP_EMERG) -DREMOTE_PIC=$(ENABLE_REMOTE_PIC)
 # CHIRP over the BLE serial link (the BT CHIRP app of the apps repo): the BLE backend and CHIRP programming
 ifeq ($(ENABLE_BT_LE)$(ENABLE_CHIRP),11)
 FEATURE_FLAGS += -DPROGRAM_BT=1

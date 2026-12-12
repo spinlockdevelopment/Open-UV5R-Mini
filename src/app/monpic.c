@@ -1,6 +1,28 @@
 /* Open-UV5R-Mini: the picture on the LCD, for the remote control. See app/monpic.h. */
 #include "app/monpic.h"
 
+#ifndef REMOTE_PIC
+#define REMOTE_PIC 1
+#endif
+
+#if !REMOTE_PIC
+/* features.mk ENABLE_REMOTE_PIC=0: no picture for the remote control and none of its RAM (~5.6 KB). The remote's text,
+ * state and keys stay. Nobody ever watches (gPicOn stays false), so the LCD driver keeps no copy and "!pic" answers
+ * "@more" with nothing to send. */
+bool gPicOn;
+
+void PIC_Start(void) {}
+void PIC_Stop(void) {}
+void PIC_Window(uint8_t x, uint8_t y, uint8_t w, uint8_t h) { (void)x; (void)y; (void)w; (void)h; }
+void PIC_Push(uint16_t color) { (void)color; }
+void PIC_Fill(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t color) { (void)x; (void)y; (void)w; (void)h; (void)color; }
+void PIC_All(void) {}
+bool PIC_Dirty(void) { return false; }
+bool PIC_NewColors(void) { return false; }
+void PIC_PaletteLine(char *out) { out[0] = 'p'; out[1] = 0; }
+bool PIC_TileLine(char *out, unsigned max, unsigned *tiles, bool small) { (void)out; (void)max; (void)tiles; (void)small; return false; }
+#else
+
 #define TILES 256u
 #define COLORS 16u
 
@@ -279,3 +301,4 @@ bool PIC_TileLine(char *o, unsigned max, unsigned *tiles, bool small)
 	*o = 0;
 	return o - start > 1;
 }
+#endif /* REMOTE_PIC */
