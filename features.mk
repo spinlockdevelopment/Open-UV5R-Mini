@@ -148,6 +148,11 @@ endif
 # the radio opens PAGER at power-on. 0 = the normal radio.
 ENABLE_LAUNCHER     ?= 1
 ENABLE_APP_LAUNCH    = $(ENABLE_LAUNCHER)
+# EXIT from any app or the menu returns to PAGER (app.c pager_only_tick); HEARD and TASK MANAGER are left out.
+ifeq ($(ENABLE_LAUNCHER),1)
+override ENABLE_APP_HEARD := 0
+override ENABLE_APP_TASKS := 0
+endif
 # RADIO: the 9 local channels, receive and transmit (src/app/radioapp.c).
 ENABLE_APP_RADIO    ?= 1
 # EMERGENCY: listen-only channels with a PIN that allows transmit (src/app/emerg.c). Its channels and PIN are in a

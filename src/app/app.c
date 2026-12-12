@@ -4073,20 +4073,24 @@ void APP_Init(void)
 #endif
 }
 
-#if PAGER_ONLY
-/* Pager only (features.mk): PAGER is the radio's one screen. Opened at power-on and again whenever something closed it
- * (an update's screen, a call), once a second at most; never after a safe start, so a pager that crashes the radio
- * leaves it on the main screen, where the cable update still works. */
+#if PAGER_ONLY || LAUNCHER
+/* Pager only and app list builds (features.mk): PAGER is the home screen, so the main screen (the full radio) is never
+ * left showing. PAGER opens at power-on and again whenever the radio lands on the main screen with no app open (an
+ * app's EXIT, the menu's, an update's screen, a call), once a second at most; never after a safe start, so a pager
+ * that crashes the radio leaves it on the main screen, where the cable update still works. */
 static void pager_only_tick(void)
 {
 	static uint16_t wait_ms = 1000u;  /* the first one at once */
 	const AppDef_t *a;
 
-	if (s_app || s_screen != SCREEN_MAIN || CRASH_Safe() || (wait_ms = (uint16_t)(wait_ms + APP_TICK_MS)) < 1000u)
+	if (s_app || s_screen != SCREEN_MAIN || CRASH_Safe() || RADIO_State() == RADIO_TX
+	    || (wait_ms = (uint16_t)(wait_ms + APP_TICK_MS)) < 1000u)
 		return;
 	wait_ms = 0;
-	if ((a = MODULES_Find(MOD_PAGER)) != 0)
+	if ((a = MODULES_Find(MOD_PAGER)) != 0) {
 		app_open(a);
+		s_wait_release = true;           /* the EXIT that closed the last app is not a press in PAGER */
+	}
 }
 #endif
 
@@ -5473,7 +5477,7 @@ void APP_Tick(void)
 	}
 
 	eq_tick(ptt);
-#if PAGER_ONLY
+#if PAGER_ONLY || LAUNCHER
 	pager_only_tick();
 #endif
 
