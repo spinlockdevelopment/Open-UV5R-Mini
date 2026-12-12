@@ -31,25 +31,37 @@ static const Ch_t CH[NCH] = {
 static Vfo_t   s_keep;
 static uint8_t s_ch, s_shown;
 
+/* s centred across the screen at y, 6 x 8 px a character times scale; only the margins are cleared, so no flicker */
+static void center(const char *s, uint8_t y, uint16_t fg, uint8_t scale)
+{
+	uint8_t n = 0, w, x, h = (uint8_t)(8u * scale);
+
+	while (s[n])
+		n++;
+	w = (uint8_t)(6u * scale * n);
+	x = (uint8_t)((LCD_WIDTH - w + scale) / 2u);
+	if (x)
+		ST7735S_FillRect(0, y, x, h, COLOR_BG);
+	UI_PrintString(s, x, y, fg, COLOR_BG, scale);
+	if (x + w < LCD_WIDTH)
+		ST7735S_FillRect((uint8_t)(x + w), y, (uint8_t)(LCD_WIDTH - x - w), h, COLOR_BG);
+}
+
+/* CHANNEL, the number (blue; green receiving, red transmitting) and the channel's name, centred */
 static void draw(bool full)
 {
-	char b[22];
+	char b[2];
 	uint8_t st = RADIO_State();
 
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
 		UI_TitleBar("RADIO", "");
-		UI_PrintString("1-9 UP DN   CHANNEL", 2, 116, COLOR_DIM, COLOR_BG, 1);
+		center("CHANNEL", 20, COLOR_DIM, 2);
 	}
 	b[0] = (char)('1' + s_ch);
 	b[1] = 0;
-	UI_PrintString(b, 46, 18, st == RADIO_TX ? COLOR_TX : st == RADIO_RX_OPEN ? COLOR_RX : COLOR_ACCENT, COLOR_BG, 6);
-	UI_PrintPadded(CH[s_ch].name, 2, 72, COLOR_TEXT, COLOR_BG, 10);   /* 2-62 px */
-	UI_PrintPadded(CH[s_ch].wide ? "WIDE HIGH" : "NARROW LOW", 64, 72, COLOR_INFO, COLOR_BG, 10);   /* 64-124 px */
-	UI_FormatFreq(b, CH[s_ch].f);
-	UI_PrintPadded(b, 2, 88, COLOR_TEXT, COLOR_BG, 21);
-	UI_PrintPadded(st == RADIO_TX ? "TRANSMIT" : st == RADIO_RX_OPEN ? "RECEIVE" : "", 2, 102,
-	               st == RADIO_TX ? COLOR_TX : COLOR_RX, COLOR_BG, 21);
+	center(b, 42, st == RADIO_TX ? COLOR_TX : st == RADIO_RX_OPEN ? COLOR_RX : COLOR_ACCENT, 6);
+	center(CH[s_ch].name, 98, COLOR_TEXT, 2);
 	s_shown = st;
 }
 

@@ -604,9 +604,9 @@ int main(int argc, char **argv)
 		}
 		snprintf(path, sizeof path, "%s/app_weather.ppm", dir);
 		dump(path);
-		APP_WEATHER.key(KEY_ACT_DOWN);       /* WX2, then past the ends */
-		if (listening != 16240000u || (APP_WEATHER.key(KEY_7), listening != 16252500u)
-		    || (APP_WEATHER.key(KEY_ACT_UP), listening != 16255000u)) {
+		APP_WEATHER.key(KEY_ACT_DOWN);       /* frequency order: 162.450, then 7 the top one, then UP past the end */
+		if (listening != 16245000u || (APP_WEATHER.key(KEY_7), listening != 16255000u)
+		    || (APP_WEATHER.key(KEY_ACT_UP), listening != 16240000u)) {
 			printf("WEATHER keys\n");
 			bad++;
 		}

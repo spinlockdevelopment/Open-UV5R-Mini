@@ -97,6 +97,22 @@ static void scan_next(void)
 	}
 }
 
+/* s centred across the screen at y, 6 x 8 px a character times scale; only the margins are cleared, so no flicker */
+static void center(const char *s, uint8_t y, uint16_t fg, uint8_t scale)
+{
+	uint8_t n = 0, w, x, h = (uint8_t)(8u * scale);
+
+	while (s[n])
+		n++;
+	w = (uint8_t)(6u * scale * n);
+	x = (uint8_t)((LCD_WIDTH - w + scale) / 2u);
+	if (x)
+		ST7735S_FillRect(0, y, x, h, COLOR_BG);
+	UI_PrintString(s, x, y, fg, COLOR_BG, scale);
+	if (x + w < LCD_WIDTH)
+		ST7735S_FillRect((uint8_t)(x + w), y, (uint8_t)(LCD_WIDTH - x - w), h, COLOR_BG);
+}
+
 static void draw(bool full)
 {
 	const EmCh_t *c = &EMERG_CH[s_sv.ch];
@@ -117,26 +133,27 @@ static void draw(bool full)
 		UI_PrintPadded("MENU OK   EXIT CANCEL", 0, 116, COLOR_DIM, COLOR_BG, 21);
 		return;
 	}
-	o = APPS_PutInt(b, s_sv.ch + 1);
-	*o++ = '/';
-	o = APPS_PutInt(o, EMERG_N);
+	/* CHANNEL n, the name (green receiving, red transmitting), LISTEN ONLY or TX UNLOCKED, centred; SCANNING or the
+	 * PIN lockout at the bottom only while they last */
+	o = APPS_PutInt(put(b, "CHANNEL "), s_sv.ch + 1);
 	*o = 0;
-	UI_PrintPadded(b, 2, 16, COLOR_DIM, COLOR_BG, 6);
-	UI_PrintPadded(s_sv.scan ? "SCAN" : "", 50, 16, COLOR_ACCENT, COLOR_BG, 4);
-	UI_PrintPadded(in_scan(s_sv.ch) ? "IN LIST" : "SKIP", 80, 16, COLOR_DIM, COLOR_BG, 7);
-	UI_PrintPadded(c->name, 2, 32, st == RADIO_RX_OPEN ? COLOR_RX : st == RADIO_TX ? COLOR_TX : COLOR_TEXT, COLOR_BG, 21);
-	UI_FormatFreq(b, c->rx);
-	UI_PrintPadded(b, 2, 56, COLOR_TEXT, COLOR_BG, 21);
-	if (c->tx != c->rx)
-		UI_FormatFreq(put(b, "TX "), c->tx);
-	else
-		put(b, "SIMPLEX");
-	UI_PrintPadded(b, 2, 70, COLOR_DIM, COLOR_BG, 21);
-	TONE_Format(put(b, "TONE "), c->tone);
-	UI_PrintPadded(b, 2, 82, COLOR_INFO, COLOR_BG, 21);
-	UI_PrintPadded(s_unlocked ? "TX UNLOCKED" : "LISTEN ONLY", 2, 100, s_unlocked ? COLOR_TX : COLOR_DIM, COLOR_BG, 21);
-	UI_PrintPadded(s_sv.lock ? "PIN LOCKED 1 MIN" : "= SCAN  * LIST  0 PIN", 0, 116,
-	               s_sv.lock ? COLOR_WARN : COLOR_DIM, COLOR_BG, 21);
+	center(b, 20, COLOR_DIM, 2);
+	{
+		const char *nm = c->name;
+		uint16_t col = st == RADIO_RX_OPEN ? COLOR_RX : st == RADIO_TX ? COLOR_TX : COLOR_TEXT;
+		uint8_t n = 0;
+		while (nm[n])
+			n++;
+		if (n <= 10)
+			center(nm, 50, col, 2);
+		else {                           /* 11-12 characters: small, in the same 16 px band */
+			ST7735S_FillRect(0, 50, LCD_WIDTH, 4, COLOR_BG);
+			center(nm, 54, col, 1);
+			ST7735S_FillRect(0, 62, LCD_WIDTH, 4, COLOR_BG);
+		}
+	}
+	center(s_unlocked ? "TX UNLOCKED" : "LISTEN ONLY", 82, s_unlocked ? COLOR_TX : COLOR_DIM, 1);
+	center(s_sv.lock ? "PIN LOCKED 1 MIN" : s_sv.scan ? "SCANNING" : "", 108, s_sv.lock ? COLOR_WARN : COLOR_ACCENT, 1);
 	s_shown = st;
 }
 
