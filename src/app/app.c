@@ -4134,15 +4134,17 @@ static void light_wake(void)
 
 #if PAGER_ONLY
 #define PAGER_LIGHT_MS 30000u              /* pager only: no menu to set it, and a page must be readable */
+#elif LAUNCHER
+#define PAGER_LIGHT_MS 120000u             /* app list builds: 2 min, whatever the stock BACKLIGHT setting (5-20 s) */
 #endif
 
 static void light_tick(void)
 {
 	uint8_t bl = gStock.raw[SET_BACKLIGHT];
 
-#if PAGER_ONLY
-	/* on the charger always on (the backlight is a pin, on or off: there is no dimming); else 30 s after the last
-	 * key, page or signal */
+#if PAGER_ONLY || LAUNCHER
+	/* on the charger always on (the backlight is a pin, on or off: there is no dimming); else PAGER_LIGHT_MS after the
+	 * last key, page or signal */
 	if (BATTERY_Charging()) {
 		light_wake();
 		return;
@@ -5349,6 +5351,13 @@ void APP_Tick(void)
 		k = KEY_INVALID;
 		s_wait_release = true;
 	}
+#if PAGER_ONLY || LAUNCHER
+	else if (!s_light_on && (k != KEY_INVALID || s_key_held != KEY_INVALID)) {
+		light_wake();                      /* screen dark: the key only lights it, nothing changes */
+		k = KEY_INVALID;
+		s_wait_release = true;
+	}
+#endif
 	/* while transmitting, a held digit, * or # sends its DTMF pair (stock 0x01E5457E / 0x01E5072C) */
 	if (RADIO_State() == RADIO_TX && DTMFSEQ_Busy())
 		k = KEY_INVALID;                   /* keys wait while a PTT-ID is sent */
