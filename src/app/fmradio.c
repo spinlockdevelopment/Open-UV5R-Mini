@@ -2,7 +2,7 @@
  * speaker (platform/jl_sdk/fmrx.h). Stock has one too (its FM RADIO side-key action); this is ours, on JieLi's FM
  * library from the public SDK.
  *
- * Keys: UP/DOWN 100 kHz; digits type a frequency (4 digits from 100 MHz up, "1015" = 101.5, else 3, "885" = 88.5;
+ * Keys: UP/DOWN 200 kHz, US channels only (us_channel); digits type a frequency ("1015" = 101.5, "885" = 88.5;
  * MENU takes it early); = searches up to the next station; * and # volume; EXIT goes back. PTT closes it (the BK4819
  * has the speaker again) as for the other apps. The BK4819's receiver is held quiet while FM plays (RADIO_Probe*).
  *
@@ -35,7 +35,22 @@
 #include "ui/helper.h"
 #include "ui/theme.h"
 
-#define FM_SEEK_STEP 100u                /* kHz */
+/* The US broadcast band (FCC): 87.9-107.9 MHz, channels 200 kHz apart on the odd tenths (88.1, 103.5, 103.7, ...).
+ * UP/DOWN, the seek and typed frequencies keep to it. */
+#define FM_SEEK_STEP 200u                /* kHz */
+#define FM_US_MIN  87900u
+#define FM_US_MAX 107900u
+
+/* khz onto the nearest US channel, wrapping past either end */
+static uint32_t us_channel(uint32_t khz)
+{
+	if (khz < FM_US_MIN - FM_SEEK_STEP / 2u)
+		return FM_US_MAX;
+	if (khz > FM_US_MAX + FM_SEEK_STEP / 2u)
+		return FM_US_MIN;
+	khz = FM_US_MIN + (khz + FM_SEEK_STEP / 2u - FM_US_MIN) / FM_SEEK_STEP * FM_SEEK_STEP;
+	return khz > FM_US_MAX ? FM_US_MAX : khz;   /* 108.0 rounds up past the band: the top channel */
+}
 #if APP_FMTX_ENABLE
 #define APP_FMTX_HELP "0       TRANSMIT\n"
 #else
@@ -291,10 +306,7 @@ static void tune(uint32_t khz)
 {
 	s_f.ps[0] = s_f.rt[0] = 0;
 	s_rt_len = s_rt_off = 0;
-	if (khz < FMRX_MIN_KHZ)
-		khz = FMRX_MAX_KHZ;
-	else if (khz > FMRX_MAX_KHZ)
-		khz = FMRX_MIN_KHZ;
+	khz = us_channel(khz);
 	s_khz = khz;
 	freq_text();
 	draw(false);              /* the new number first: tuning takes a moment */
@@ -317,12 +329,12 @@ static void typed_tune(void)
 	uint32_t v = s_typed_v, khz;
 
 	s_typed = 0;
-	if (v >= 640u && v <= 1080u)
+	if (v >= 879u && v <= 1079u)
 		khz = v * 100u;
-	else if (v >= 64u && v <= 108u)
+	else if (v >= 88u && v <= 107u)
 		khz = v * 1000u;
 	else {
-		say("64-108 MHZ ONLY", true);
+		say("87.9-107.9 MHZ ONLY", true);
 		return;
 	}
 	hint();
@@ -467,7 +479,7 @@ static void level(void)
 static void enter(void)
 {
 	if (APP_FmKhz() >= FMRX_MIN_KHZ && APP_FmKhz() <= FMRX_MAX_KHZ)
-		s_khz = APP_FmKhz();             /* where it was last (saved with the settings) */
+		s_khz = us_channel(APP_FmKhz()); /* where it was last (saved with the settings), on a US channel */
 	if (APP_FmVolume() <= 15u)
 		s_vol = APP_FmVolume();
 	s_typed = 0;
@@ -633,7 +645,7 @@ static AppsResult_t tick(bool full)
 	if (s_ok && !(s_mode & FMRX_RX))
 		FMRX_ToneFill();
 	if (s_ok && s_seek) {                /* one step a tick, stop on a station or after the whole band */
-		uint32_t f = s_khz + FM_SEEK_STEP > FMRX_MAX_KHZ ? FMRX_MIN_KHZ : s_khz + FM_SEEK_STEP;
+		uint32_t f = us_channel(s_khz + FM_SEEK_STEP);
 		s_khz = f;
 		freq_text();
 		if (FMRX_Tune(f) || f == s_seek_from) {

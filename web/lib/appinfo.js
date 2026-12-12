@@ -7,7 +7,7 @@
 export const APPS = [
   { id: 0, sw: 'ENABLE_APP_FM', name: 'FM RADIO', title: 'FM radio', cat: 'Listen', img: 'app_fm_rds',
     text: 'Broadcast radio from 64 to 108 MHz with presets and RDS. It needs a system built with FM, which the usual builds are.',
-    news: { '2.0': 'Now an app of its own instead of part of the system' } },
+    news: { '2.0': 'Now an app of its own instead of part of the system', '2.1': 'US FM channels only: 87.9 to 107.9 MHz in 0.2 MHz steps' } },
   { id: 1, sw: 'ENABLE_APP_WEATHER', name: 'WEATHER', title: 'Weather', cat: 'Listen', img: 'app_weather',
     text: 'The NOAA and Canadian weather channels. It finds the strongest one when you open it.',
     news: { '1.1': 'Picks the strongest channel reliably: reads each one three times.', '1.2': 'Channels in frequency order, 162.400 to 162.550.' } },
