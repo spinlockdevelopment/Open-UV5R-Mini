@@ -1784,6 +1784,10 @@ static void draw_menu(void)
 	UI_MenuDraw(&m, s_redraw);
 }
 /* ------------------------------------------------------------------------------------------- keys */
+#if LAUNCHER
+static bool go_home(void);
+#endif
+
 static void go(Screen_t s)
 {
 	if (s == SCREEN_MAIN) {
@@ -1793,6 +1797,12 @@ static void go(Screen_t s)
 		s_menu_hidden = false;           /* the hidden items go with the menu */
 		s_menu_sec = -1;                 /* the menu opens at its first page */
 		s_menu_num_len = 0;
+#if LAUNCHER
+		s_menu_del = false;
+		s_menu_say = 0;
+		if (go_home())                   /* PAGER instead, before the main screen is drawn */
+			return;
+#endif
 	}
 	s_menu_del = false;
 	s_menu_say = 0;
@@ -3364,6 +3374,24 @@ static bool key_holds(KEY_Code_t k)
 	return s_screen == SCREEN_MAIN && (KEY_Digit(k) >= 0 || k == KEY_STAR || (k == KEY_ACT_AB && s_key_act[K_AB])
 	                                   || (k == KEY_ACT_VM && s_key_act[K_VM]) || (k == KEY_ACT_MENU && s_key_act[K_MENU]));
 }
+
+#if LAUNCHER
+/* App list builds: PAGER is home, so every way to the main screen (an app's EXIT, the menu's, a call's end) opens it
+ * from go() before the main screen is drawn. Not after a safe start (the main screen keeps the cable update reachable
+ * if PAGER crashed the radio), on the air, or updating; pager_only_tick is the backstop. True: PAGER is open. */
+static bool go_home(void)
+{
+	const AppDef_t *p;
+
+	if (s_app || CRASH_Safe() || RADIO_State() == RADIO_TX || UPD_Busy() || !(p = MODULES_Find(MOD_PAGER)))
+		return false;
+	app_open(p);                         /* its own go(SCREEN_APP) */
+	if (s_app != p)
+		return false;
+	s_wait_release = true;               /* the EXIT that got here is not a press in PAGER */
+	return true;
+}
+#endif
 
 #if LAUNCHER
 /* App list builds: MENU held 3 s anywhere opens LAUNCH (the app list), closing the open app first (key_event). */

@@ -256,7 +256,7 @@ var gSystemIdle 4
 # (github.com/MegaTheLEGEND/UV-5R-Mini-Apps): don't use their numbers again.
 # gap: units and RAM left free, so that what follows keeps its place (an app stays where a radio has it).
 # 0x01E42000 to 0x01E46000 is the run slot (map.h): nothing goes there.
-module weather    1 1      0     WEATHER    radio  1.1  -
+module weather    1 1      0     WEATHER    radio  1.2  -
 module heard      2 1      0     HEARD      radio  1.0  -
 gap 1 192    # was SPECTRUM (id 3): an app of the apps repo now
 gap 1 256    # was METER (id 4): an app of the apps repo now
