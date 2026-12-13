@@ -737,6 +737,8 @@ static void status_fill(void)
 #endif
 	if (!s_fkey && s_news && (v->fkey == UI_F_NONE || (gAppsUptimeMs & 1024u)))   /* both: in turn */
 		v->fkey = UI_F_NEWS;
+	if (gStock.raw[SET_KEY_LOCK])        /* the padlock on the left of an app's bar: its notes never show there */
+		v->fkey = UI_F_LOCK;
 	v->battery = (int8_t)(lvl == 0xFF || !BATTERY_Raw() ? -1 : (lvl * 4 + 5) / 6);
 	if (BATTERY_Charging() && v->battery >= 0)
 		v->battery |= UI_CHARGING;
@@ -809,7 +811,7 @@ static void main_view(UiMain_t *v)
 	v->strobe = s_lamp_mode == 2;
 	v->warning = !CALIB_Present();
 	v->locked = gStock.raw[SET_KEY_LOCK] != 0;
-	v->fkey = gUiStatus.fkey;            /* status_fill */
+	v->fkey = gUiStatus.fkey == UI_F_LOCK ? UI_F_NONE : gUiStatus.fkey;   /* status_fill; the lock has its own icon here */
 	v->battery = gUiStatus.battery;
 	v->battery_low = gUiStatus.battery_low;
 	v->battery_hide = gUiStatus.battery_hide;
