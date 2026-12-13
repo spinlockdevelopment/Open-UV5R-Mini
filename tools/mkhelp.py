@@ -2,7 +2,8 @@
 """HELP's pages (src/app/help.c) and the printed card, from assets/help.txt (its format is at its top).
 
     python tools/mkhelp.py assets/help.txt <out.h> [--emergency <conf>]          # make runs it
-    python tools/mkhelp.py assets/help.txt --card <out.html> [--emergency <conf>]  # two-sided card, 5.5 x 8.5 in
+    python tools/mkhelp.py assets/help.txt --card <out.html> [--emergency <conf>] [--title 'NAME']
+                                                   # one letter sheet: two fold-over cards, 4.25 x 5.5 in a side
     python tools/mkhelp.py --self-test
 
 With an EMERGENCY_CONF the EMERGENCY topic lists its channels (name and MHz; the PIN line is never read past its
@@ -254,7 +255,7 @@ def section(name, purpose, rows):
     return '\n'.join(out)
 
 
-def card(topics, label=''):
+def card(topics, label='', title='UV-5R MINI'):
     """One letter sheet: two identical strips (cut across the middle), each a front and a back panel of 4.25 x 5.5 in
     side by side; fold each strip on the dotted line, back to back, and laminate."""
     by = {t[0]: t for t in topics}
@@ -263,16 +264,16 @@ def card(topics, label=''):
     layout[-1][-1] += [t[0] for t in topics if t[0] not in placed]
     panels = []
     for i, side in enumerate(layout):
-        p = ['<div class="panel"><header><h1>UV-5R MINI</h1><span>%s</span></header><div class="cols">'
-             % html.escape(label or ('Radio #____' if i == 0 else 'Back'))]
+        p = ['<div class="panel"><header><h1>%s</h1><span>%s</span></header><div class="cols">'
+             % (html.escape(title), html.escape(label or ('Radio #____' if i == 0 else 'Back')))]
         for col in side:
             p.append('<div class="col">%s</div>' % ''.join(section(*by[n]) for n in col if n in by))
         p.append('</div><footer>Hold <b>MENU</b> 3 s: app list &middot; Hold <b>LAMP</b>: keys on this screen &middot; '
                  '<b>HELP</b> app: all of this card</footer></div>')
         panels.append(''.join(p))
     strip = '<div class="strip">%s</div>' % ''.join(panels)
-    return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>UV-5R Mini quick card</title><style>%s</style>'
-            '</head><body><div class="sheet">%s%s</div></body></html>' % (CSS, strip, strip))
+    return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>%s</title><style>%s</style>'
+            '</head><body><div class="sheet">%s%s</div></body></html>' % (html.escape(title), CSS, strip, strip))
 
 
 def self_test():
@@ -322,6 +323,7 @@ def self_test():
     real = parse(open(os.path.join(here, '..', 'assets', 'help.txt')).read())
     check('assets/help.txt parses, %d topics' % len(real), len(real) >= 8)
     check('card renders', card(real).count('class="strip"') == 2 and card(real).count('class="panel"') == 4)
+    check('card title', '<h1>Crouse Radio - UV-5R Mini</h1>' in card(real, title='Crouse Radio - UV-5R Mini'))
     check('nice keeps MHz', nice('87.9 - 107.9 MHZ.') == '87.9 - 107.9 MHz.')
     check('nice sentences', nice('PTT TALKS ONLY IN RADIO. LEAVING LOCKS TX.') == 'PTT talks only in RADIO. Leaving locks TX.')
     check('c joins on the card', 'Ab cd.' in section('X', '', [('t', 'AB', ''), ('c', 'CD.', '')]))
@@ -344,6 +346,11 @@ def main(argv):
         i = args.index('--emergency')
         conf = args[i + 1] or None
         del args[i:i + 2]
+    title = 'UV-5R MINI'
+    if '--title' in args:
+        i = args.index('--title')
+        title = args[i + 1]
+        del args[i:i + 2]
     out_card = None
     if '--card' in args:
         i = args.index('--card')
@@ -354,7 +361,7 @@ def main(argv):
         return 2
     topics = parse(open(args[0]).read(), conf)
     if out_card:
-        open(out_card, 'w').write(card(topics))
+        open(out_card, 'w').write(card(topics, title=title))
     else:
         open(args[1], 'w').write(header(topics))
     return 0
