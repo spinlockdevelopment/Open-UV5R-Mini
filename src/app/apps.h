@@ -82,6 +82,9 @@
 #ifndef APP_EMERG_ENABLE
 #define APP_EMERG_ENABLE 0
 #endif
+#ifndef APP_HELP_ENABLE
+#define APP_HELP_ENABLE 0
+#endif
 #ifndef APP_PAGER_ENABLE
 #define APP_PAGER_ENABLE 1
 #endif
@@ -261,6 +264,9 @@ extern const AppDef_t APP_WEATHER;
 #endif
 #if APP_HEARD_ENABLE
 extern const AppDef_t APP_HEARD;
+#endif
+#if APP_HELP_ENABLE
+extern const AppDef_t APP_HELP;
 #endif
 #if APP_PAGER_ENABLE
 extern const AppDef_t APP_PAGER;

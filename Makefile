@@ -27,6 +27,13 @@ SRC := $(FW_SRC)
 .DEFAULT_GOAL := all
 include src/module/modules.mk
 
+# HELP's pages from assets/help.txt; EMERGENCY's channel names and MHz too when there is a conf (never the PIN)
+$(BUILD)/gen/help_text.h: assets/help.txt tools/mkhelp.py $(EMERGENCY_CONF)
+	@mkdir -p $(dir $@)
+	$(PYTHON) tools/mkhelp.py assets/help.txt $@ --emergency "$(EMERGENCY_CONF)"
+$(BUILD)/src/app/help.o: $(BUILD)/gen/help_text.h
+$(BUILD)/src/app/help.o: CFLAGS += -I$(BUILD)/gen
+
 # EMERGENCY's channels and PIN from the local file (features.mk EMERGENCY_CONF; never committed)
 ifneq ($(EMERGENCY_CONF),)
 $(BUILD)/gen/emerg_conf.h: $(EMERGENCY_CONF) tools/mkemerg.py src/radio/tones.c

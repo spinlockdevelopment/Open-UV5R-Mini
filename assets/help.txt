@@ -1,0 +1,113 @@
+# HELP (src/app/help.c) and the printed card (tools/mkhelp.py --card): one source, so the two never disagree.
+# Read src/app/*.c before changing a line here; every key below is cited from the app's own key().
+#
+# [NAME] purpose            a topic; NAME is the list row (12 at most), purpose shows on the card only
+# k KEY | ACTION            a key: KEY up to 7 characters, ACTION up to 13 (one 21-character line on the radio)
+# f MHZ | NAME              a frequency: MHz up to 8 characters, NAME up to 12
+# t TEXT                    a line of text, 21 characters at most
+# c TEXT                    the same on the radio; the card joins it to the line before (one sentence)
+# @EMERGENCY                the EMERGENCY_CONF channels, as f lines (names and MHz only, never the PIN); without a
+#                           conf: one t line
+# Holds: "3S" = hold 3 s. F = tap # first.
+
+[KEYS] Every screen
+k MENU 3S | APP LIST
+k # 1S    | KEY LOCK
+k LAMP    | LIGHT
+k LAMP 1S | KEYS HERE
+k # TAP   | F, THEN A KEY
+k F UP    | SENDS #
+k F DN    | SENDS *
+t HOME SCREEN: PAGER.
+t PTT TALKS ONLY IN
+c RADIO, AND IN
+c EMERGENCY AFTER
+c ITS PIN.
+t LIGHT STAYS 2 MIN.
+
+[APPS] The app list (MENU held 3 s)
+k UP/DN   | PICK
+k MENU    | OPEN
+k 1-9     | OPEN THAT ROW
+k EXIT    | BACK
+t 1 PAGER   2 RADIO
+c 3 EMERGENCY
+c 4 WEATHER, THEN
+c FM RADIO AND HELP.
+
+[PAGER] Two-tone fire pager, receive only
+k =       | WAITING/OPEN
+k MENU    | OK, RE-ARM
+k DOWN 3S | TEST MODE
+k UP/DN   | PAGE (TEST)
+k * 3S    | TEST PAGE
+f 159.165 | LN FIRE
+f 151.400 | GA FIRE
+f 151.820 | MURS1 LN TST
+f 151.880 | MURS2 GA TST
+t LN 1092.4 + 1251.4 HZ
+t GA 1063.2 + 726.8 HZ
+t GREY = WAITING
+t BLUE = OPEN, SPEAKER
+t GREEN = PAGE HEARD
+t #NN = THIS RADIO
+
+[RADIO] Nine local channels, talk and listen
+k 1-9     | CHANNEL
+k UP/DN   | NEXT/BACK
+k PTT     | TALK
+k EXIT    | BACK
+f 151.820 | 1 MURS
+f 151.880 | 2 MURS
+f 151.940 | 3 MURS
+f 462.6375 | 4 GMRS
+f 462.6625 | 5 GMRS
+f 462.6875 | 6 GMRS
+f 462.7125 | 7 FRS
+f 467.5625 | 8 FRS
+f 467.5875 | 9 FRS
+t NO TONES. GMRS HIGH
+c POWER, OTHERS LOW.
+
+[EMERGENCY] Listen and scan; PIN to talk
+k UP/DN   | CHANNEL
+k =       | SCAN ON/OFF
+k * 2S    | SCAN LIST +/-
+k 0 3S    | ENTER PIN
+k MENU    | PIN OK
+k PTT     | TALK (PIN)
+k EXIT    | BACK
+t 3 BAD PINS: 1 MIN.
+c LEAVING LOCKS TX.
+@EMERGENCY
+
+[WEATHER] NOAA weather radio
+k 1-7     | CHANNEL
+k UP/DN   | NEXT/BACK
+k *       | STRONGEST
+k EXIT    | BACK
+f 162.400 | 1 WX2
+f 162.425 | 2 WX4
+f 162.450 | 3 WX5
+f 162.475 | 4 WX3
+f 162.500 | 5 WX6
+f 162.525 | 6 WX7
+f 162.550 | 7 WX1
+t OPENS ON STRONGEST.
+
+[FM RADIO] Broadcast FM
+k UP/DN   | TUNE 0.2
+k 0-9     | TYPE 1015
+k =       | SEEK
+k *       | VOLUME -
+k F UP    | VOLUME +
+k A/B     | RDS PAGE
+k EXIT    | BACK
+t 87.9 - 107.9 MHZ.
+c TYPE 1015 = 101.5.
+
+[HELP] This app
+k UP/DN   | PICK / PAGE
+k MENU    | OPEN
+k 1-9     | OPEN TOPIC
+k EXIT    | BACK

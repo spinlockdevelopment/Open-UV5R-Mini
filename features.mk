@@ -142,12 +142,15 @@ override ENABLE_APP_SYSINFO := 0
 override ENABLE_BT_LE := 0
 override ENABLE_CW_DECODE := 0
 override ENABLE_APP_PAGER := 1
+override ENABLE_APP_HELP := 0
 endif
 
 # The app list (branch apps): MENU held 3 s anywhere opens it (PAGER, RADIO, EMERGENCY, WEATHER, then the rest), and
 # the radio opens PAGER at power-on. 0 = the normal radio.
 ENABLE_LAUNCHER     ?= 1
 ENABLE_APP_LAUNCH    = $(ENABLE_LAUNCHER)
+# HELP: every app's keys and frequencies, from assets/help.txt (src/app/help.c, tools/mkhelp.py); with the app list.
+ENABLE_APP_HELP     ?= $(ENABLE_LAUNCHER)
 # EXIT from any app or the menu returns to PAGER (app.c pager_only_tick); HEARD and TASK MANAGER are left out.
 ifeq ($(ENABLE_LAUNCHER),1)
 override ENABLE_APP_HEARD := 0
@@ -182,7 +185,7 @@ FEATURE_FLAGS := -DINPUT_ENABLE=$(ENABLE_INPUT) -DPROGRAM_ENABLE=$(ENABLE_CHIRP)
                  -DAPP_BTCHIRP_ENABLE=$(ENABLE_APP_BTCHIRP) -DBT_LE_ENABLE=$(ENABLE_BT_LE) -DBT_PAIRED_ONLY=$(ENABLE_BT_PAIRED_ONLY) \
                  -DDEBUGGING=$(ENABLE_DEBUGGING) -DRX_PRIORITY=$(ENABLE_RX_PRIORITY) -DCW_DECODE=$(ENABLE_CW_DECODE) -DFAST_SCAN=$(ENABLE_FAST_SCAN) -DREMOTE_ENABLE=$(ENABLE_REMOTE) \
                  -DPAGER_ONLY=$(ENABLE_PAGER_ONLY) -DLAUNCHER=$(ENABLE_LAUNCHER) -DAPP_LAUNCH_ENABLE=$(ENABLE_APP_LAUNCH) \
-                 -DAPP_RADIO_ENABLE=$(ENABLE_APP_RADIO) -DAPP_EMERG_ENABLE=$(ENABLE_APP_EMERG) -DREMOTE_PIC=$(ENABLE_REMOTE_PIC)
+                 -DAPP_RADIO_ENABLE=$(ENABLE_APP_RADIO) -DAPP_EMERG_ENABLE=$(ENABLE_APP_EMERG) -DAPP_HELP_ENABLE=$(ENABLE_APP_HELP) -DREMOTE_PIC=$(ENABLE_REMOTE_PIC)
 # CHIRP over the BLE serial link (the BT CHIRP app of the apps repo): the BLE backend and CHIRP programming
 ifeq ($(ENABLE_BT_LE)$(ENABLE_CHIRP),11)
 FEATURE_FLAGS += -DPROGRAM_BT=1
