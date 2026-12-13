@@ -6,8 +6,8 @@
 # f MHZ | NAME              a frequency: MHz up to 8 characters, NAME up to 12
 # t TEXT                    a line of text, 21 characters at most
 # c TEXT                    the same on the radio; the card joins it to the line before (one sentence)
-# @EMERGENCY                the EMERGENCY_CONF channels, as f lines (names and MHz only, never the PIN); without a
-#                           conf: one t line
+# @EMERGENCY                the EMERGENCY_CONF channels, as f lines (name and MHz), each repeater's offset and tone
+#                           under it (never the PIN); without a conf: one t line
 # Holds: "3S" = hold 3 s. F = tap # first.
 
 [KEYS] Every screen
@@ -79,6 +79,8 @@ k PTT     | TALK (PIN)
 k EXIT    | BACK
 t 3 BAD PINS: 1 MIN.
 c LEAVING LOCKS TX.
+t REPEATER: OFFSET,
+c T = TONE HZ, D = DCS.
 @EMERGENCY
 
 [WEATHER] NOAA weather radio

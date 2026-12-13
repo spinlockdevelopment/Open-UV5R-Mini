@@ -3,6 +3,7 @@
 as a PNG (4x) in build/ui/help/, to look at before anything goes on a radio.
 
   python tests/help_host.py
+  python tests/help_host.py --emergency <conf>   # with EMERGENCY_CONF's channels (PNGs then hold them: build/ is ignored)
 """
 import os
 import subprocess
@@ -26,7 +27,9 @@ def main():
     gen = os.path.join(ROOT, 'build', 'ui', 'gen')
     os.makedirs(gen, exist_ok=True)
     subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'mkhelp.py'), os.path.join(ROOT, 'assets', 'help.txt'),
-                    os.path.join(gen, 'help_text.h')], check=True)
+                    os.path.join(gen, 'help_text.h')]
+                   + (['--emergency', sys.argv[sys.argv.index('--emergency') + 1]] if '--emergency' in sys.argv else []),
+                   check=True)
     exe = os.path.join(ROOT, 'build', 'ui', 'help_host.exe')
     subprocess.run(['gcc', '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-attributes', '-DAPP_HELP_ENABLE=1',
                     '-I', gen, '-I', os.path.join(ROOT, 'tests', 'stubs'), '-I', SRC,

@@ -15,11 +15,12 @@ import sys
 
 W = 21                                   # characters on a radio line (UI_PrintString scale 1, 6 px)
 KEY_W, ACT_W, MHZ_W, NAME_W, TOPIC_W = 7, 13, 8, 12, 12
-FRONT = 4                                # topics on the card's front; the rest go on the back
+PAGE_LINES = 11                          # a HELP page (src/app/help.c PAGE_LINES): keep the two equal
 
 
 def emergency(conf):
-    """[(mhz text, name)] from an EMERGENCY_CONF (mkemerg.py's format), PIN skipped."""
+    """[(mhz, name, offset, tone)] from an EMERGENCY_CONF (mkemerg.py's format), PIN skipped. offset '+0.6', '+5' or ''
+    (simplex); tone '141.3' (CTCSS), 'D311N' (DCS) or ''."""
     out = []
     for raw in open(conf):
         line = raw.split('#', 1)[0].strip()
@@ -30,8 +31,22 @@ def emergency(conf):
             raise ValueError('%s: not a channel line: %r' % (conf, line))
         mhz = '%.4f' % float(f[1])
         mhz = mhz.rstrip('0') if len(mhz.rstrip('0').split('.')[1]) > 3 else mhz[:-1]
-        out.append((mhz, f[0].upper()))
+        off = float(f[2])
+        off = ('%+.3f' % off).rstrip('0').rstrip('.') if off else ''
+        tone = '' if f[3] == '-' else f[3].upper()
+        out.append((mhz, f[0].upper(), off, tone))
     return out
+
+
+def emergency_line(line):
+    """For the self-test: one conf channel line through emergency()."""
+    import tempfile
+    with tempfile.NamedTemporaryFile('w', suffix='.conf', delete=False) as f:
+        f.write(line + '\n')
+    try:
+        return emergency(f.name)[0]
+    finally:
+        os.unlink(f.name)
 
 
 def parse(text, conf=None):
@@ -52,7 +67,10 @@ def parse(text, conf=None):
         rows = topics[-1][2]
         if line == '@EMERGENCY':
             ch = emergency(conf) if conf else []
-            rows.extend(('f', a, b) for a, b in ch)
+            for mhz, name, off, tone in ch:      # a repeater's offset and tone: an x row after its f row
+                rows.append(('f', mhz, name))
+                if off or tone:
+                    rows.append(('x', off, tone))
             if not ch:
                 rows.append(('t', 'CHANNELS: IN THE APP', ''))
             continue
@@ -81,11 +99,23 @@ def parse(text, conf=None):
 
 
 def radio_line(kind, a, b):
+    if kind == 'x':                      # under the name: offset, then T + CTCSS Hz or the DCS code
+        return (' ' * (KEY_W + 1) + a.ljust(6) + ('T' + b if b[:1].isdigit() else b)).rstrip()
     if kind == 'k':
         return (a.ljust(KEY_W + 1) + b).rstrip()
     if kind == 'f':                      # the action column where it fits; 8-figure MHz push it one along
         return ((a.ljust(KEY_W + 1) if len(a) <= KEY_W else a + ' ') + b).rstrip()
     return a
+
+
+def radio_lines(rows):
+    """The topic's radio lines; a blank line where a repeater's f line would end a page with its x line on the next."""
+    out = []
+    for i, r in enumerate(rows):
+        if r[0] == 'f' and i + 1 < len(rows) and rows[i + 1][0] == 'x' and len(out) % PAGE_LINES == PAGE_LINES - 1:
+            out.append('')
+        out.append(radio_line(*r))
+    return out
 
 
 def c_str(s):
@@ -100,48 +130,56 @@ def header(topics):
     out += ['\t%s,' % c_str(name) for name, _, _ in topics]
     out += ['};', 'static const char *const HELP_TEXT[HELP_TOPICS] = {']
     for name, _, rows in topics:
-        out.append('\t%s,' % c_str('\n'.join(radio_line(*r) for r in rows)))
+        out.append('\t%s,' % c_str('\n'.join(radio_lines(rows))))
     out += ['};', '']
     return '\n'.join(out)
 
 
 CSS = """
-@page { size: 5.5in 8.5in; margin: 0; }
+@page { size: 8.5in 11in; margin: 0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font: 9.5pt/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111;
+body { font: 7.1pt/1.18 "Helvetica Neue", Helvetica, Arial, sans-serif; color: #111;
        -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.side { width: 5.5in; height: 8.5in; padding: 0.2in 0.2in 0.16in; display: flex; flex-direction: column;
-        break-after: page; overflow: hidden; }
-.side:last-child { break-after: auto; }
-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.6pt solid #111;
-         padding-bottom: 3pt; margin-bottom: 6pt; }
-header h1 { font-size: 13pt; margin: 0; letter-spacing: 0.04em; }
-header span { font-size: 7.5pt; color: #444; }
-.cols { flex: 1; display: flex; gap: 0.14in; min-height: 0; }
+.sheet { width: 8.5in; height: 10.98in; display: flex; flex-direction: column; overflow: hidden; }
+.strip { height: 50%; display: flex; position: relative; }
+.strip + .strip { border-top: 0.6pt dashed #888; }
+.strip::after { content: ""; position: absolute; left: 4.25in; top: 0.1in; bottom: 0.1in;
+                border-left: 0.6pt dotted #aaa; }
+.panel { width: 4.25in; height: 100%; padding: 0.15in 0.15in 0.12in; display: flex; flex-direction: column;
+         overflow: hidden; }
+header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.2pt solid #111;
+         padding-bottom: 2pt; margin-bottom: 4pt; }
+header h1 { font-size: 9pt; margin: 0; letter-spacing: 0.04em; }
+header span { font-size: 6pt; color: #444; }
+.cols { flex: 1; display: flex; gap: 0.08in; min-height: 0; }
 .col { flex: 1; min-width: 0; }
-section { border: 1pt solid #111; border-radius: 4pt; margin: 0 0 6pt; overflow: hidden; }
-section h2 { margin: 0; padding: 2.5pt 5pt; font-size: 10.8pt; letter-spacing: 0.06em; color: #fff;
-             display: flex; justify-content: space-between; align-items: baseline; gap: 4pt; }
-section h2 small { font-size: 7.4pt; font-weight: normal; letter-spacing: 0; text-align: right; }
+section { border: 0.8pt solid #111; border-radius: 3pt; margin: 0 0 4pt; overflow: hidden; }
+section h2 { margin: 0; padding: 1.5pt 3.5pt; font-size: 8pt; letter-spacing: 0.05em; color: #fff;
+             display: flex; justify-content: space-between; align-items: baseline; gap: 3pt; }
+section h2 small { font-size: 6pt; font-weight: normal; letter-spacing: 0; text-align: right; }
 table { width: 100%; border-collapse: collapse; }
-td { padding: 1.6pt 5pt; vertical-align: top; }
-tr.k:nth-child(even) td, tr.f:nth-child(even) td { background: #eeeeee; }
-td.key { width: 42%; white-space: nowrap; }
-kbd { font: bold 8.2pt/1 Menlo, Consolas, monospace; border: 0.8pt solid #111; border-radius: 2.5pt;
-      padding: 0.8pt 2.5pt; background: #fff; }
-td.mhz { width: 42%; font: bold 9.2pt/1.2 Menlo, Consolas, monospace; white-space: nowrap; }
-tr.sep td { border-top: 0.8pt solid #999; padding: 0; height: 0; }
-tr.t td { font-size: 8.9pt; color: #222; }
-footer { font-size: 7pt; color: #444; border-top: 0.8pt solid #999; padding-top: 3pt;
-         display: flex; justify-content: space-between; gap: 6pt; }
+td, th { padding: 0.9pt 3pt; vertical-align: top; text-align: left; }
+th { font-size: 5.9pt; font-weight: normal; color: #555; padding-top: 1.2pt; }
+tr.k:nth-child(even) td, tr.f:nth-child(even) td { background: #ececec; }
+td.key { width: 43%; white-space: nowrap; }
+kbd { font: bold 6.4pt/1 Menlo, Consolas, monospace; border: 0.6pt solid #111; border-radius: 2pt;
+      padding: 0.5pt 1.6pt; background: #fff; }
+td.mhz { font: bold 7pt/1.18 Menlo, Consolas, monospace; white-space: nowrap; }
+td.num { font: 6.7pt/1.18 Menlo, Consolas, monospace; white-space: nowrap; }
+tr.sep td { border-top: 0.6pt solid #999; padding: 0; height: 0; }
+tr.t td { font-size: 6.8pt; color: #222; }
+section.rpt td { white-space: nowrap; }
+.col:has(section.rpt) { flex: 1.35; }
+footer { font-size: 5.6pt; color: #444; border-top: 0.6pt solid #999; padding-top: 2pt; }
 """
 COLORS = {'KEYS': '#111111', 'APPS': '#4a4a4a', 'PAGER': '#b3261e', 'RADIO': '#1b5e20', 'EMERGENCY': '#c43e00',
           'WEATHER': '#0d47a1', 'FM RADIO': '#6a1b9a', 'HELP': '#37474f'}
 # the card: [side][column] = topic names; anything not placed goes at the end of the back's right column
 LAYOUT = [[['KEYS', 'APPS', 'HELP'], ['PAGER', 'RADIO']], [['EMERGENCY'], ['WEATHER', 'FM RADIO']]]
 KEEP = {'PTT', 'PIN', 'TX', 'RDS', 'MHZ', 'HZ', 'LN', 'GA', 'MURS', 'GMRS', 'FRS', 'FM', 'NOAA', 'OK', 'A/B', 'F',
-        '#NN', 'PAGER', 'RADIO', 'EMERGENCY', 'WEATHER', 'HELP', 'APPS', 'MENU', 'EXIT', 'LAMP', 'TST'}
+        '#NN', 'PAGER', 'RADIO', 'EMERGENCY', 'WEATHER', 'HELP', 'APPS', 'MENU', 'EXIT', 'LAMP', 'TST', 'CTCSS',
+        'DCS'}
 
 
 def keycaps(key):
@@ -176,26 +214,39 @@ def nice(s):
 
 
 def section(name, purpose, rows):
-    out = ['<section><h2 style="background:%s">%s<small>%s</small></h2><table>'
-           % (COLORS.get(name, '#333'), html.escape(name), html.escape(purpose))]
+    rpt = any(r[0] == 'x' for r in rows)     # repeaters here: RX, name, offset, tone columns
+    span = 4 if rpt else 2
+    out = ['<section%s><h2 style="background:%s">%s<small>%s</small></h2><table>'
+           % (' class="rpt"' if rpt else '', COLORS.get(name, '#333'), html.escape(name), html.escape(purpose))]
     last, text = None, []
 
     def flush():
         if text:
-            out.append('<tr class="t"><td colspan="2">%s</td></tr>' % html.escape(nice(' '.join(text))))
+            out.append('<tr class="t"><td colspan="%d" style="white-space:normal">%s</td></tr>'
+                       % (span, html.escape(nice(' '.join(text)))))
             del text[:]
 
-    for kind, a, b in rows:
+    for i, r in enumerate(rows):
+        kind, a, b = r
+        if kind == 'x':
+            continue
         group = 't' if kind in 'tc' else kind
         if kind != 'c':
             flush()
         if last and group != last:
-            out.append('<tr class="sep"><td colspan="2"></td></tr>')
+            out.append('<tr class="sep"><td colspan="%d"></td></tr>' % span)
+            if group == 'f' and rpt:
+                out.append('<tr><th>RX MHz</th><th>Channel</th><th>Offset</th><th>Tone</th></tr>')
         last = group
         if kind == 'k':
-            out.append('<tr class="k"><td class="key">%s</td><td>%s</td></tr>' % (keycaps(a), html.escape(nice(b))))
+            out.append('<tr class="k"><td class="key"%s>%s</td><td%s>%s</td></tr>'
+                       % (' colspan="2"' if rpt else '', keycaps(a), ' colspan="2"' if rpt else '',
+                          html.escape(nice(b))))
         elif kind == 'f':
-            out.append('<tr class="f"><td class="mhz">%s</td><td>%s</td></tr>' % (html.escape(a), html.escape(b)))
+            x = rows[i + 1] if i + 1 < len(rows) and rows[i + 1][0] == 'x' else ('x', '', '')
+            extra = ('<td class="num">%s</td><td class="num">%s</td>'
+                     % (html.escape(x[1] or '—'), html.escape(x[2] or '—'))) if rpt else ''
+            out.append('<tr class="f"><td class="mhz">%s</td><td>%s</td>%s</tr>' % (html.escape(a), html.escape(b), extra))
         else:
             text.append(a.strip())
     flush()
@@ -204,24 +255,29 @@ def section(name, purpose, rows):
 
 
 def card(topics, label=''):
+    """One letter sheet: two identical strips (cut across the middle), each a front and a back panel of 4.25 x 5.5 in
+    side by side; fold each strip on the dotted line, back to back, and laminate."""
     by = {t[0]: t for t in topics}
     placed = {n for side in LAYOUT for col in side for n in col}
     layout = [[list(col) for col in side] for side in LAYOUT]
     layout[-1][-1] += [t[0] for t in topics if t[0] not in placed]
-    body = []
+    panels = []
     for i, side in enumerate(layout):
-        body.append('<div class="side"><header><h1>UV-5R MINI QUICK CARD</h1><span>%s</span></header>'
-                    '<div class="cols">' % html.escape(label or ('FRONT' if i == 0 else 'BACK')))
+        p = ['<div class="panel"><header><h1>UV-5R MINI</h1><span>%s</span></header><div class="cols">'
+             % html.escape(label or ('Radio #____' if i == 0 else 'Back'))]
         for col in side:
-            body.append('<div class="col">%s</div>' % ''.join(section(*by[n]) for n in col if n in by))
-        body.append('</div><footer><span>Hold <b>MENU</b> 3 s: app list. Hold <b>LAMP</b>: keys on this screen. '
-                    'The <b>HELP</b> app has all of this card.</span><span>%d/2</span></footer></div>' % (i + 1))
+            p.append('<div class="col">%s</div>' % ''.join(section(*by[n]) for n in col if n in by))
+        p.append('</div><footer>Hold <b>MENU</b> 3 s: app list &middot; Hold <b>LAMP</b>: keys on this screen &middot; '
+                 '<b>HELP</b> app: all of this card</footer></div>')
+        panels.append(''.join(p))
+    strip = '<div class="strip">%s</div>' % ''.join(panels)
     return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>UV-5R Mini quick card</title><style>%s</style>'
-            '</head><body>%s</body></html>' % (CSS, '\n'.join(body)))
+            '</head><body><div class="sheet">%s%s</div></body></html>' % (CSS, strip, strip))
 
 
 def self_test():
     bad = 0
+    here = os.path.dirname(os.path.abspath(__file__))
 
     def check(what, ok):
         nonlocal bad
@@ -245,16 +301,27 @@ def self_test():
     import tempfile
     with tempfile.NamedTemporaryFile('w', suffix='.conf', delete=False) as f:
         f.write('pin = 999999\n# c\nSIMPLEX, 146.5500, 0, -, 0\nRPT, 462.6375, +5.000, 100.0, 1\n')
-    ch = emergency(f.name)
-    os.unlink(f.name)
-    check('conf channels', ch == [('146.550', 'SIMPLEX'), ('462.6375', 'RPT')])
+    conf_path = f.name
+    ch = emergency(conf_path)
+    check('conf channels', ch == [('146.550', 'SIMPLEX', '', ''), ('462.6375', 'RPT', '+5', '100.0')])
+    check('offset -0.6 and DCS', emergency_line('X, 145.3500, -0.600, d311n, 1') == ('145.350', 'X', '-0.6', 'D311N'))
+    rp = parse('[E] x\n@EMERGENCY\n', conf_path)
+    check('x row after a repeater only', [r[0] for r in rp[0][2]] == ['f', 'f', 'x'])
+    check('radio x line', radio_line('x', '+0.6', '141.3') == '        +0.6  T141.3' and
+          radio_line('x', '+5', 'D311N') == '        +5    D311N')
+    check('every radio line fits', all(len(radio_line(*r)) <= W for t in rp for r in t[2]))
+    rows = [('t', 'L', '')] * 10 + [('f', '1', 'A'), ('x', '+5', '100.0')]
+    check('repeater pair never split by a page', radio_lines(rows)[10:13] == ['', '1       A', '        +5    T100.0'])
+    hc = open(os.path.join(here, '..', 'src', 'app', 'help.c')).read()
+    check('PAGE_LINES matches help.c', re.search(r'#define PAGE_LINES (\d+)', hc).group(1) == str(PAGE_LINES))
+    check('card repeater columns', '<td class="num">+5</td><td class="num">100.0</td>' in section(*rp[0]))
     h = header(t)
     check('header', 'HELP_TOPICS 1' in h and '"MENU 3S APP LIST\\n462.6375 4 GMRS' in h)
-    check('pin never in output', '999999' not in header(parse('[E] x\n@EMERGENCY\n')) )
-    here = os.path.dirname(os.path.abspath(__file__))
+    check('pin never in output', '999999' not in header(rp) + card(rp))
+    os.unlink(conf_path)
     real = parse(open(os.path.join(here, '..', 'assets', 'help.txt')).read())
     check('assets/help.txt parses, %d topics' % len(real), len(real) >= 8)
-    check('card renders', '<section>' in card(real) and card(real).count('class="side"') == 2)
+    check('card renders', card(real).count('class="strip"') == 2 and card(real).count('class="panel"') == 4)
     check('nice keeps MHz', nice('87.9 - 107.9 MHZ.') == '87.9 - 107.9 MHz.')
     check('nice sentences', nice('PTT TALKS ONLY IN RADIO. LEAVING LOCKS TX.') == 'PTT talks only in RADIO. Leaving locks TX.')
     check('c joins on the card', 'Ab cd.' in section('X', '', [('t', 'AB', ''), ('c', 'CD.', '')]))
@@ -263,7 +330,7 @@ def self_test():
         check('refuse orphan c', False)
     except ValueError:
         check('refuse orphan c', True)
-    check('every topic on the card', all(card(real).count('>%s<small>' % t[0]) == 1 for t in real))
+    check('every topic on the card', all(card(real).count('>%s<small>' % t[0]) == 2 for t in real))
     print('%d failed' % bad)
     return 1 if bad else 0
 
