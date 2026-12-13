@@ -40,6 +40,7 @@
 #include "module/feature.h"
 #include "radio/dualwatch.h"
 #include "radio/radio.h"
+#include "store/name.h"
 #include "ui/helper.h"
 #include "ui/screen_main.h"
 #include "ui/status.h"
@@ -123,6 +124,14 @@ static void log_line(const char *t)
 	while (t[n])
 		n++;
 	(void)s_se->write((const uint8_t *)t, n);
+}
+
+/* "PAGER armed FIRE" and the like: the page's name from PAGE_NAME, not four whole strings (bytes, for the 2 units) */
+static void log_mode(const char *what)
+{
+	log_line(what);
+	log_line(PAGE_NAME[s_page]);
+	log_line("\n");
 }
 
 static char *put_u(char *o, uint32_t v)
@@ -287,7 +296,7 @@ static void arm(void)
 	s_tag = 0;
 	tune(0);
 	s_redraw = true;
-	log_line(s_page ? "PAGER armed TEST\n" : "PAGER armed FIRE\n");
+	log_mode("PAGER armed ");
 }
 
 /* Give the chip back to the radio: RADIO_Apply (via ProbeEnd) on gVfo. */
@@ -322,7 +331,7 @@ static void open_mode(void)
 	s_state = S_OPEN;
 	s_from_open = false;
 	open_tune(0);
-	log_line(s_page ? "PAGER open TEST\n" : "PAGER open FIRE\n");
+	log_mode("PAGER open ");
 	s_redraw = true;
 }
 
@@ -553,6 +562,22 @@ static uint8_t centre(const char *t, uint8_t scale)
 	return (uint8_t)((LCD_WIDTH - n * 6u * scale) / 2u);
 }
 
+/* The radio's number, bottom right: the digits that end its name ("BAOFENG01" -> #01, hosttools/uv5rm_id.py sets
+ * it), so a radio on the bench matches its backup folder. Nothing when the name ends in a letter. */
+static void draw_id(void)
+{
+	const char *p = gRadioName, *d = p;
+
+	for (; *p; p++)
+		if (*p < '0' || *p > '9')
+			d = p + 1;
+	if (*d) {
+		uint8_t x = (uint8_t)(LCD_WIDTH - 6u * (unsigned)(p - d));
+		UI_PrintString(d, x, 116, COLOR_DIM, COLOR_BG, 1);
+		UI_PrintString("#", (uint8_t)(x - 6u), 116, COLOR_DIM, COLOR_BG, 1);
+	}
+}
+
 /* FIRE or TEST large, the two channels under it (ACTIVE: the paged one alone), the mode in its colour, = at the bottom.
  * WAITING grey, OPEN blue, ACTIVE green; UP / DOWN switch the page. */
 static void draw(bool full)
@@ -570,6 +595,7 @@ static void draw(bool full)
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
 		UI_TitleBar("PAGER", "RX ONLY");
 		UI_PrintString("= WAITING/OPEN", centre("= WAITING/OPEN", 1), 116, COLOR_DIM, COLOR_BG, 1);
+		draw_id();
 	}
 	UI_PrintString(PAGE_NAME[s_page], centre(PAGE_NAME[s_page], 4), 24, col, COLOR_BG, 4);
 	ST7735S_FillRect(0, 62, LCD_WIDTH, 8, COLOR_BG);

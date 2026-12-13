@@ -3,7 +3,7 @@ weather 1.2 114DED7E
 heard 1.0 00660CB7
 fmradio 2.1 C1797178
 radioapp 1.1 19E5174D
-pager 2.2 7A8BF28C
+pager 2.3 7F971B1E
 sysinfo 1.2 751963F3
 launch 1.0 A6B9FD38
 emerg 1.1 207B9005
