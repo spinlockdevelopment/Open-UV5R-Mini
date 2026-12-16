@@ -16,6 +16,7 @@ only if this is stopped first (one program per serial port).
 import argparse
 import os
 import queue
+import re
 import socket
 import socketserver
 import sys
@@ -28,8 +29,17 @@ HOST, TCP_PORT = '127.0.0.1', 8765
 
 
 def stamp():
-    t = time.time()
-    return time.strftime('%H:%M:%S', time.localtime(t)) + '.%03d' % (int(t * 1000) % 1000)
+    t = time.time()   # the date too: a capture runs for days and is lined up with other logs by time
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t)) + '.%03d' % (int(t * 1000) % 1000)
+
+
+# PAGER's tone readings that read nothing: CTC1 with bit 15 set or SelCall with no detect flag (src/app/pager.c
+# log_poll). They carry no tone, so they stay out of the log; endA and the mode lines are events and are kept.
+EMPTY_TONE = re.compile(r'^PAGER (ctcA|ctcB|ctcO|selB) .* meas=0\.0 ')
+
+
+def keep(text):
+    return not EMPTY_TONE.match(text)
 
 
 class Radio:
@@ -72,7 +82,7 @@ class Radio:
             while b'\n' in buf:
                 line, buf = buf.split(b'\n', 1)
                 text = line.decode('latin-1').rstrip('\r')
-                if not text:
+                if not text or not keep(text):
                     continue
                 self.note(text)
                 if text.startswith('@'):
@@ -146,6 +156,30 @@ def tail(n):
         return '(no log yet)'
 
 
+def self_test():
+    r = ' f=15182000 reg=%s meas=%s want=109.2 rssi=88 r51=9740 r24=0000'
+    cases = [
+        ('PAGER ctcA' + r % ('8B2C', '0.0'), False),     # CTC1, no-tone flag
+        ('PAGER ctcB' + r % ('8000', '0.0'), False),
+        ('PAGER ctcO' + r % ('8B2C', '0.0'), False),
+        ('PAGER selB' + r % ('0200', '0.0'), False),     # SelCall, stale bin, no detect
+        ('PAGER ctcA' + r % ('0B2C', '1092.6'), True),
+        ('PAGER ctcO' + r % ('0A10', '980.0'), True),
+        ('PAGER selB' + r % ('1A00', '1251.4'), True),
+        ('PAGER ctcA' + r % ('0B2C', '1100.0'), True),   # meas=110... is not meas=0.0
+        ('PAGER endA' + r % ('8B2C', '0.0'), True),      # an event, kept
+        ('PAGER openA' + r % ('0B2C', '1092.4'), True),
+        ('PAGER ALERT B 1251.4 15182000', True),
+        ('PAGER armed FIRE', True),
+        ('@ok', True),
+    ]
+    bad = [(t, want) for t, want in cases if keep(t) != want]
+    for t, want in bad:
+        print('FAIL keep=%s: %s' % (not want, t))
+    print('self-test: %d of %d ok' % (len(cases) - len(bad), len(cases)))
+    return 1 if bad else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='what', required=True)
@@ -157,7 +191,10 @@ def main():
     c.add_argument('--timeout', type=float, default=4.0)
     lg = sub.add_parser('log')
     lg.add_argument('-n', type=int, default=40)
+    sub.add_parser('self-test')
     a = ap.parse_args()
+    if a.what == 'self-test':
+        return self_test()
     if a.what == 'serve':
         serve(a)
     elif a.what == 'send':

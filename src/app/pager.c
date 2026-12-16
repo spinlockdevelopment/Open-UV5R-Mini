@@ -393,6 +393,8 @@ static void open_tick(void)
 			wait_b();
 			return;
 		}
+		if (meas)                      /* any other tone: logged too, for the deviation and mis-decode count */
+			log_poll("ctcO", raw, meas, s_pair->a);
 	}
 	if ((int32_t)(now - s_hop_at) >= 0)
 		open_tune(s_side ^ 1u);
