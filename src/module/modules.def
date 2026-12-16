@@ -262,15 +262,15 @@ gap 1 192    # was SPECTRUM (id 3): an app of the apps repo now
 gap 1 256    # was METER (id 4): an app of the apps repo now
 gap 1 0    # was CHANNELS (id 5): an app of the apps repo now
 module fmradio   0 4    512   FM         radio  2.1  -    # FM RADIO: part of the system until 1.0.21; in APRS's place (id 6, an app of the apps repo now)
-gap 2 1152   # the rest of APRS's place
+gap 0 1152   # the rest of APRS's place (its 2 units are PAGER's since 2.4; RADIO moved up into them)
 gap 4 160    # was SUBGHZ (id 7): an app of the apps repo now
 module radioapp 42 2  320     RADIO      radio  1.1  -    # fork-only: RADIO, the 9 local channels (MURS, GMRS, FRS) in MORSE's place and RAM
 gap 1 0    # was HAMREF (id 24): an app of the apps repo now
 gap 0 64     # was BREAKOUT's RAM; HAM REF has its place (it had one that is in the run slot now)
 gap 1 256    # was CW BEACON: free
-module pager    41 2    224     PAGER      radio  2.3  -    # fork-only: two-tone pager in FCOPY's empty place and RAM (id 41 is new: no id comes back)
+module pager    41 4    224     PAGER      radio  2.4  -    # fork-only: two-tone pager in FCOPY's empty place and RAM (id 41 is new: no id comes back); 4 units since 2.4
 gap 1 0    # was SNAKE (id 12): an app of the apps repo now
-module help     45 4      0     HELP       radio  1.1  -    # fork-only: every app's keys and frequencies (assets/help.txt), in BTSCAN's 4 units (id 13, an app of the apps repo now)
+module help     45 4      0     HELP       radio  1.2  -    # fork-only: every app's keys and frequencies (assets/help.txt), in BTSCAN's 4 units (id 13, an app of the apps repo now)
 gap 1 96    # was BTBEACON (id 14): an app of the apps repo now
 gap 1 384    # was BTSERIAL (id 15): an app of the apps repo now
 gap 1 96    # was BTCHIRP (id 16): an app of the apps repo now

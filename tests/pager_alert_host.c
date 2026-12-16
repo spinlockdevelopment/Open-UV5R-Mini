@@ -1,0 +1,269 @@
+/* PAGER (src/app/pager.c, included whole so its state can be read) on the PC: a Ga FIRE page from stand-in CTC1
+ * readings, then the alert's rules (operator, 2026-12-16): the pattern again every 15 s for 10 min, none over a
+ * carrier, the flashlight strobing meanwhile, MENU ending it; the last pages kept newest first, a test page not; the
+ * ages on screen; a full-scale square wave. Screens as PPMs. Run by tests/pager_alert_host.py. */
+#include <stdio.h>
+#include <string.h>
+#include "driver/st7735s.h"
+#include "driver/bk4819.h"
+#include "app/apps.h"
+#include "app/app.h"
+#include "app/light.h"
+#include "module/feature.h"
+#include "radio/radio.h"
+
+/* ---- the stand-in radio ---- */
+static uint32_t now_ms, tuned, tx_freq, tx_a_until, tx_b_until, notify_n, pcm_start_n, pcm_stop_n, lamp_on_n;
+static uint32_t pcm_queued, pcm_samples, pcm_bad, carrier_from, carrier_to;
+static uint16_t tx_a, tx_b;
+static bool     pcm_on, lamp_is;
+static unsigned bad;
+
+uint32_t gAppsUptimeMs;
+uint16_t gAppTickMs = 10;
+Vfo_t    gVfo;
+char     gRadioName[16] = "BAOFENG02";
+
+static uint16_t tone_now(void)
+{
+	if (tuned != tx_freq)
+		return 0;
+	return now_ms < tx_a_until ? tx_a : now_ms < tx_b_until ? tx_b : 0;
+}
+
+static uint16_t reg51;                     /* bit 10: CTC1 counts a quarter of the tone (pager.c's R51_DIV4) */
+
+uint16_t BK4819_ReadRegister(uint8_t r)
+{
+	uint32_t t;
+
+	if (r == BK4819_REG_51)
+		return reg51;
+	if (r != BK4819_REG_68)
+		return 0;
+	if (!(t = tone_now()))
+		return 0x8000u;
+	if (reg51 & 0x0400u)
+		t = (t + 2u) / 4u;
+	return (uint16_t)((t * 206489u + 50000u) / 100000u & 0x1FFFu);
+}
+void     BK4819_WriteRegister(uint8_t r, uint16_t v) { if (r == BK4819_REG_51) reg51 = v; }
+uint16_t BK4819_GetRSSI(void) { return 100; }
+uint16_t RADIO_ProbeRssi(uint32_t f, uint16_t m) { (void)m; tuned = f; return 0; }
+void     RADIO_ProbeBegin(void) {}
+void     RADIO_ProbeEnd(void) { tuned = gVfo.freq; }
+void     RADIO_ProbeListen(uint32_t f) { if (f) tuned = f; }
+void     RADIO_Apply(void) { tuned = gVfo.freq; }
+bool     RADIO_Carrier(void) { return now_ms >= carrier_from && now_ms < carrier_to; }
+void     RADIO_Beep(uint16_t hz, uint16_t ms) { (void)hz; (void)ms; }
+void     APP_Notify(void) { notify_n++; }
+char    *APPS_PutInt(char *o, int v)
+{
+	char t[12];
+	int n = 0;
+	do t[n++] = (char)('0' + v % 10); while (v /= 10);
+	while (n) *o++ = t[--n];
+	return o;
+}
+
+bool     FMRX_PcmStart(void) { pcm_start_n++; pcm_on = true; pcm_queued = 0; return true; }
+void     FMRX_PcmStop(void) { if (pcm_on) pcm_stop_n++; pcm_on = false; pcm_queued = 0; }
+uint32_t FMRX_PcmQueued(void) { return pcm_queued; }
+uint32_t FMRX_PcmPut(const int16_t *x, uint32_t n)
+{
+	if (!pcm_on || pcm_queued + n > 512u) {
+		pcm_bad++;
+		return 0;
+	}
+	for (uint32_t i = 0; i < n; i++)
+		pcm_bad += x[i] != 30000 && x[i] != -30000;
+	pcm_queued += n;
+	pcm_samples += n;
+	return n;
+}
+
+static void flashlight(bool on) { lamp_on_n += on && !lamp_is; lamp_is = on; }
+static void nolight(bool on) { (void)on; }
+static void noled(bool r, bool g) { (void)r; (void)g; }
+static const LightFeature_t LIGHT = { sizeof(LightFeature_t), LIGHT_FEATURE_REV, flashlight, nolight, noled };
+const void *SYS_Feature(uint16_t id, uint16_t rev) { (void)rev; return id == SYS_FEATURE_LIGHT ? &LIGHT : 0; }
+
+/* ---- the stand-in LCD ---- */
+static uint16_t fb[LCD_HEIGHT][LCD_WIDTH];
+static uint8_t wx, wy, ww, wh;
+static unsigned wpos;
+
+void ST7735S_SetWindow(uint8_t x, uint8_t y, uint8_t w, uint8_t h)
+{
+	if (!w || !h || x + w > LCD_WIDTH || y + h > LCD_HEIGHT) {
+		bad++;
+		printf("off screen: window %u,%u %ux%u\n", x, y, w, h);
+	}
+	wx = x; wy = y; ww = w; wh = h; wpos = 0;
+}
+void ST7735S_PushPixel(uint16_t c)
+{
+	unsigned x = wx + wpos % ww, y = wy + wpos / ww;
+	if (x < LCD_WIDTH && y < LCD_HEIGHT)
+		fb[y][x] = c;
+	wpos++;
+}
+void ST7735S_End(void) {}
+void ST7735S_FillRect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t c)
+{
+	ST7735S_SetWindow(x, y, w, h);
+	for (unsigned n = (unsigned)w * h; n; n--)
+		ST7735S_PushPixel(c);
+}
+
+#include "../src/app/pager.c"
+
+static void dump(const char *dir, const char *name)
+{
+	char path[512];
+	FILE *f;
+
+	snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
+	f = fopen(path, "wb");
+	fprintf(f, "P6\n%d %d\n255\n", LCD_WIDTH, LCD_HEIGHT);
+	for (int y = 0; y < LCD_HEIGHT; y++)
+		for (int x = 0; x < LCD_WIDTH; x++) {
+			uint16_t c = fb[y][x];
+			unsigned char px[3] = { (unsigned char)((c >> 11) << 3), (unsigned char)(((c >> 5) & 63) << 2),
+			                        (unsigned char)((c & 31) << 3) };
+			fwrite(px, 1, 3, f);
+		}
+	fclose(f);
+}
+
+static void check(const char *what, int ok)
+{
+	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	bad += !ok;
+}
+
+/* run the app for ms, 10 ms ticks; the PCM queue drains at 8 samples a ms */
+static void run(uint32_t ms)
+{
+	for (uint32_t end = now_ms + ms; now_ms < end;) {
+		now_ms += 10;
+		gAppsUptimeMs = now_ms;
+		pcm_queued = pcm_queued > 80u ? pcm_queued - 80u : 0;
+		APP_PAGER.tick(false);
+	}
+}
+
+/* Ga FIRE's page on air from now: tone A 1 s, tone B 3 s */
+static void ga_page(void)
+{
+	tx_freq = PAGES[0][1].freq;
+	tx_a = PAGES[0][1].a;
+	tx_b = PAGES[0][1].b;
+	tx_a_until = now_ms + 1000u;
+	tx_b_until = now_ms + 4000u;
+}
+
+static int age_is(uint32_t ms, const char *want)
+{
+	char a[8];
+	(void)age(a, ms);
+	if (strcmp(a, want))
+		printf("  age(%u) = %s, want %s\n", (unsigned)ms, a, want);
+	return !strcmp(a, want);
+}
+
+int main(int argc, char **argv)
+{
+	const char *dir = argc > 1 ? argv[1] : ".";
+	uint32_t starts, paged;
+
+	check("age: under a minute is NOW", age_is(0, "NOW") && age_is(59999, "NOW"));
+	check("age: minutes to 59", age_is(60000, "1M") && age_is(59u * 60000u + 59999u, "59M"));
+	check("age: hours to 47", age_is(3600000u, "1H") && age_is(47u * 3600000u + 3599999u, "47H"));
+	check("age: days from 48 h", age_is(48u * 3600000u, "2D") && age_is(49u * 86400000u, "49D"));
+
+	memset(&s_hist_magic, 0xA5, sizeof s_hist_magic);   /* the app's RAM at power-on is not cleared */
+	s_hist_n = 200;
+	now_ms = gAppsUptimeMs = 1000;
+	APP_PAGER.enter();
+	APP_PAGER.tick(true);
+	check("power-on: no pages remembered", (hist_check(), s_hist_n == 0));
+	run(2000);
+	check("WAITING before the page", s_state == S_LISTEN_A);
+	dump(dir, "pager_waiting");
+
+	ga_page();
+	for (int i = 0; i < 600 && s_state < S_BEEPING; i++)
+		run(10);
+	check("Ga FIRE page heard", s_state == S_BEEPING && s_pair == &PAGES[0][1]);
+	paged = now_ms;
+	check("the page is remembered", s_hist_n == 1 && s_hist_pair[0] == 1);
+	run(2000);
+	check("ACTIVE after the wake-up: radio on the paged frequency", s_state == S_ALERT && gVfo.freq == PAGES[0][1].freq);
+	check("the wake-up on the app's PCM: 9 beeps of 560 samples (Ga), full-scale square", pcm_samples == 9u * 560u && !pcm_bad);
+	check("the PCM closed after the wake-up", !pcm_on && pcm_stop_n == 1);
+	dump(dir, "pager_active");
+
+	/* dispatch talks 60-100 s after the page: the reminders in that window are skipped */
+	carrier_from = paged + 60000u;
+	carrier_to = paged + 100000u;
+	starts = pcm_start_n;
+	run(600000u - (now_ms - paged) - 10u);
+	{
+		uint32_t n = pcm_start_n - starts;   /* due at ~16, 31, ... 586 s: 39, less the 3 under the carrier */
+		printf("  reminders in 10 min: %u\n", (unsigned)n);
+		check("a reminder every 15 s for 10 min, none over the carrier", n == 36u);
+	}
+	check("the flashlight strobed 2 a second", lamp_on_n >= 1190u && lamp_on_n <= 1200u);
+	starts = pcm_start_n;
+	run(180000u);
+	check("no reminder after 10 min", pcm_start_n == starts && !pcm_on);
+	check("no strobe after 10 min", !lamp_is);
+	check("still ACTIVE: held until MENU", s_state == S_ALERT);
+	dump(dir, "pager_active_13m");
+
+	APP_PAGER.key(KEY_MENU);
+	run(1000);
+	check("MENU: WAITING again, radio given back", s_state == S_LISTEN_A);
+	dump(dir, "pager_waiting_last");
+
+	/* a test page: the whole alert, but not remembered */
+	s_test = true;
+	hold_act(KEY_STAR);
+	check("test page", s_state == S_BEEPING && s_tag == 'T');
+	check("a test page is not remembered", s_hist_n == 1);
+	run(500);
+	check("the strobe runs on a test page", lamp_on_n > 1200u);
+	APP_PAGER.key(KEY_MENU);
+	check("MENU in the wake-up: lamp off, PCM closed", !lamp_is && !pcm_on);
+	s_test = false;
+	APP_PAGER.key(KEY_EXIT);
+	run(1000);
+
+	for (int p = 0; p < 4; p++) {          /* four more pages: four kept, newest first */
+		ga_page();
+		for (int i = 0; i < 600 && s_state < S_BEEPING; i++)
+			run(10);
+		run(120000u);
+		APP_PAGER.key(KEY_MENU);
+		run(1000);
+	}
+	check("four pages kept", s_hist_n == HIST_N);
+	check("newest first", s_hist_at[0] > s_hist_at[1] && s_hist_at[1] > s_hist_at[2] && s_hist_at[2] > s_hist_at[3]);
+	APP_PAGER.key(KEY_0);
+	APP_PAGER.tick(false);
+	check("0: the list", s_view);
+	dump(dir, "pager_last_pages");
+	APP_PAGER.key(KEY_EXIT);
+	APP_PAGER.tick(false);
+	check("EXIT: off the list, still in PAGER", !s_view);
+	APP_PAGER.key(KEY_0);
+	ga_page();
+	for (int i = 0; i < 600 && s_state < S_BEEPING; i++)
+		run(10);
+	check("a page takes the screen off the list", !s_view && s_state == S_BEEPING);
+	APP_PAGER.leave();
+	check("leave: lamp off, PCM closed", !lamp_is && !pcm_on);
+	printf("%u failed\n", bad);
+	return bad ? 1 : 0;
+}

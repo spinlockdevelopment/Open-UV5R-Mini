@@ -10,7 +10,7 @@ SECTIONS {
   .m_emerg 0x01E47000 : { *mod/emerg.bin(.data) }
   .m_help 0x01E49000 : { *mod/help.bin(.data) }
   .m_pager 0x01E4B000 : { *mod/pager.bin(.data) }
-  .m_radioapp 0x01E4C000 : { *mod/radioapp.bin(.data) }
+  .m_radioapp 0x01E4D000 : { *mod/radioapp.bin(.data) }
   .m_fmradio 0x01E50000 : { *mod/fmradio.bin(.data) }
   ASSERT(SIZEOF(.core) <= 0x5F00, "the core is too big")
   ASSERT(SIZEOF(.system) <= 0x33000, "the system is too big: leave something out (features.mk)")
