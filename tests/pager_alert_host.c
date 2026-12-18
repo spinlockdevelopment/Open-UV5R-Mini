@@ -9,6 +9,7 @@
 #include "app/apps.h"
 #include "app/app.h"
 #include "app/light.h"
+#include "app/serial.h"
 #include "module/feature.h"
 #include "radio/radio.h"
 
@@ -32,29 +33,78 @@ static uint16_t tone_now(void)
 }
 
 static uint16_t reg51;                     /* bit 10: CTC1 counts a quarter of the tone (pager.c's R51_DIV4) */
+static uint32_t ctc_restart;               /* REG_07 written (a retune or an aim): the counter starts again */
+#define CTC_SETTLE_MS 150u                 /* it reads bit 15 (no tone) this long, whatever is on air */
 
-uint16_t BK4819_ReadRegister(uint8_t r)
+/* SelCall as the FD6818 did on air (agents-bk4819.md, 2026-12-06): armed while tone A plays, the block latches tone
+ * A's decoy bin and holds it for 4 s, through a disable; armed once tone A has ended, it reads tone B. */
+static bool     sel_armed;
+static uint8_t  sel_latched = 0xFFu;
+static uint32_t sel_decoy_until;
+static unsigned sel_decoy_n;               /* times the block was armed while tone A played */
+
+static uint8_t bin_of(uint16_t dhz);
+
+static uint16_t tone_now(void);
+static uint16_t reg68(void)
 {
 	uint32_t t;
 
-	if (r == BK4819_REG_51)
-		return reg51;
-	if (r != BK4819_REG_68)
-		return 0;
-	if (!(t = tone_now()))
+	if (now_ms - ctc_restart < CTC_SETTLE_MS || !(t = tone_now()))
 		return 0x8000u;
 	if (reg51 & 0x0400u)
 		t = (t + 2u) / 4u;
 	return (uint16_t)((t * 206489u + 50000u) / 100000u & 0x1FFFu);
 }
-void     BK4819_WriteRegister(uint8_t r, uint16_t v) { if (r == BK4819_REG_51) reg51 = v; }
+
+static uint16_t reg0b(void)
+{
+	uint8_t b;
+
+	if (!sel_armed)
+		return 0;
+	if (now_ms < sel_decoy_until)
+		return (uint16_t)(1u << 12 | (uint16_t)sel_latched << 8);
+	if (sel_latched == 0xFFu && (b = bin_of(tone_now())) != 0xFFu)
+		sel_latched = b;
+	return sel_latched == 0xFFu ? 0 : (uint16_t)(1u << 12 | (uint16_t)sel_latched << 8);
+}
+
+uint16_t BK4819_ReadRegister(uint8_t r)
+{
+	return r == BK4819_REG_51 ? reg51 : r == BK4819_REG_68 ? reg68() : r == BK4819_REG_0B ? reg0b() : 0;
+}
+void BK4819_WriteRegister(uint8_t r, uint16_t v)
+{
+	if (r == BK4819_REG_51)
+		reg51 = v;
+	if (r == BK4819_REG_07)
+		ctc_restart = now_ms;
+	if (r == BK4819_REG_24) {
+		bool arm = (v & 0x8000u) != 0;
+		uint16_t t = tone_now();
+
+		if (arm && !sel_armed && now_ms >= sel_decoy_until) {
+			sel_latched = 0xFFu;
+			if (t && now_ms < tx_a_until && bin_of(t) != 0xFFu) {   /* armed under tone A: the decoy */
+				sel_latched = bin_of(t);
+				sel_decoy_until = now_ms + 4000u;
+				sel_decoy_n++;
+			}
+		}
+		sel_armed = arm;
+	}
+}
 uint16_t BK4819_GetRSSI(void) { return 100; }
 uint16_t RADIO_ProbeRssi(uint32_t f, uint16_t m) { (void)m; tuned = f; return 0; }
 void     RADIO_ProbeBegin(void) {}
 void     RADIO_ProbeEnd(void) { tuned = gVfo.freq; }
 void     RADIO_ProbeListen(uint32_t f) { if (f) tuned = f; }
 void     RADIO_Apply(void) { tuned = gVfo.freq; }
-bool     RADIO_Carrier(void) { return now_ms >= carrier_from && now_ms < carrier_to; }
+bool     RADIO_Carrier(void)                    /* dispatch's window, or a page on the frequency tuned */
+{
+	return (now_ms >= carrier_from && now_ms < carrier_to) || (tuned == tx_freq && now_ms < tx_b_until);
+}
 void     RADIO_Beep(uint16_t hz, uint16_t ms) { (void)hz; (void)ms; }
 void     APP_Notify(void) { notify_n++; }
 char    *APPS_PutInt(char *o, int v)
@@ -86,7 +136,40 @@ static void flashlight(bool on) { lamp_on_n += on && !lamp_is; lamp_is = on; }
 static void nolight(bool on) { (void)on; }
 static void noled(bool r, bool g) { (void)r; (void)g; }
 static const LightFeature_t LIGHT = { sizeof(LightFeature_t), LIGHT_FEATURE_REV, flashlight, nolight, noled };
-const void *SYS_Feature(uint16_t id, uint16_t rev) { (void)rev; return id == SYS_FEATURE_LIGHT ? &LIGHT : 0; }
+
+/* the cable log, kept as text: the tests look for lines in it */
+static char     logbuf[1 << 20];
+static size_t   logn;
+static bool     se_claim(void) { return true; }
+static uint16_t se_read(uint8_t *o, uint16_t m) { (void)o; (void)m; return 0; }
+static uint16_t se_write(const uint8_t *d, uint16_t n)
+{
+	if (logn + n < sizeof logbuf - 1u) {
+		memcpy(logbuf + logn, d, n);
+		logn += n;
+		logbuf[logn] = 0;
+	}
+	return n;
+}
+static void se_release(void) {}
+static const SerialFeature_t SERIAL = { sizeof(SerialFeature_t), SERIAL_FEATURE_REV, se_claim, se_read, se_write,
+                                        se_release };
+const void *SYS_Feature(uint16_t id, uint16_t rev)
+{
+	(void)rev;
+	return id == SYS_FEATURE_LIGHT ? (const void *)&LIGHT : id == SYS_FEATURE_SERIAL ? (const void *)&SERIAL : 0;
+}
+
+/* lines of the log from `from` on that start with `what` */
+static unsigned log_count(size_t from, const char *what)
+{
+	unsigned n = 0;
+	size_t k = strlen(what);
+
+	for (const char *p = logbuf + from; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : 0)
+		n += !strncmp(p, what, k);
+	return n;
+}
 
 /* ---- the stand-in LCD ---- */
 static uint16_t fb[LCD_HEIGHT][LCD_WIDTH];
@@ -117,6 +200,11 @@ void ST7735S_FillRect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t c)
 }
 
 #include "../src/app/pager.c"
+
+static uint8_t bin_of(uint16_t dhz)
+{
+	return dhz ? sel_bin(dhz) : 0xFFu;
+}
 
 static void dump(const char *dir, const char *name)
 {
@@ -161,6 +249,22 @@ static void ga_page(void)
 	tx_b = PAGES[0][1].b;
 	tx_a_until = now_ms + 1000u;
 	tx_b_until = now_ms + 4000u;
+}
+
+/* a Lincoln page on Ln FIRE from now: tone A 1092.4 for 1 s, then tone B (SelCall) for 3 s */
+static void ln_page(uint16_t b)
+{
+	tx_freq = PAGES[0][0].freq;
+	tx_a = PAGES[0][0].a;
+	tx_b = b;
+	tx_a_until = now_ms + 1000u;
+	tx_b_until = now_ms + 4000u;
+}
+
+static void until_paged(uint32_t ms)
+{
+	for (uint32_t end = now_ms + ms; now_ms < end && s_state != S_BEEPING;)
+		run(10);
 }
 
 static int age_is(uint32_t ms, const char *want)
@@ -262,6 +366,74 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 600 && s_state < S_BEEPING; i++)
 		run(10);
 	check("a page takes the screen off the list", !s_view && s_state == S_BEEPING);
+	APP_PAGER.key(KEY_MENU);
+	run(5000);
+
+	/* OPEN: tone A takes the receiver back for tone B. The retune restarts CTC1 (bit 15 for 150 ms); tone A must not
+	 * "end" on that, or SelCall is armed under it and holds the decoy (2026-12-16/17: 11 of 15 pages lost). Every
+	 * phase of the page against the dual watch's hops. */
+	{
+		unsigned alerts = 0, n = 16;
+		size_t from = logn;
+
+		for (unsigned k = 0; k < n; k++) {
+			APP_PAGER.key(KEY_EQUALS);          /* WAITING -> OPEN */
+			run(1000u + k * 47u);
+			ln_page(12514u);                    /* Crouse: 1092.4 / 1251.4 */
+			until_paged(6000u);
+			alerts += s_state == S_BEEPING && s_paged == &PAGES[0][0];
+			APP_PAGER.key(KEY_MENU);
+			run(5000);
+		}
+		printf("  OPEN, Crouse: %u of %u alerted, SelCall armed under tone A %u times\n", alerts, n, sel_decoy_n);
+		check("OPEN: every Crouse page alerts", alerts == n);
+		check("OPEN: SelCall never armed while tone A plays", sel_decoy_n == 0);
+		check("OPEN: tone A's end logged once a page", log_count(from, "PAGER endA") == n);
+		check("OPEN: the page's carrier logged on and off",
+		      log_count(from, "PAGER car on f=15916500") >= n && log_count(from, "PAGER car off f=15916500") >= n);
+	}
+
+	/* ACTIVE keeps listening on both channels: another station's 1092.4 page (no B for us) leaves the alert up, a page
+	 * for us 7 min later alerts again, and one 3 h later too (2026-12-18: 4 pages lost while ACTIVE). */
+	{
+		uint32_t starts;
+		uint8_t before;
+
+		APP_PAGER.key(KEY_EQUALS);              /* OPEN */
+		run(1000);
+		ga_page();
+		until_paged(6000u);
+		check("OPEN: Ga FIRE page heard", s_state == S_BEEPING && s_paged == &PAGES[0][1]);
+		paged = s_paged_at;
+		run(30000);
+		check("ACTIVE after the wake-up", s_state == S_ALERT);
+		ln_page(13950u);                        /* East Lincoln: 1092.4 / 1395.0, not ours */
+		run(1500);
+		check("ACTIVE: another station's tone A heard", s_state == S_LISTEN_B && s_from_alert && alerting());
+		dump(dir, "pager_active_tone_a");
+		run(6000);
+		check("ACTIVE: no B for us, the alert still up for Ga", s_state == S_ALERT && s_paged == &PAGES[0][1]
+		      && s_paged_at == paged);
+		starts = pcm_start_n;
+		run(20000);
+		check("ACTIVE: the reminders go on", pcm_start_n > starts);
+		before = s_hist_n;
+		run(7u * 60000u);
+		ln_page(12514u);
+		until_paged(6000u);
+		check("ACTIVE 7 min on: Crouse's page alerts again", s_state == S_BEEPING && s_paged == &PAGES[0][0]
+		      && s_hist_pair[0] == 0 && s_hist_n >= before);
+		run(3u * 3600000u);
+		check("3 h on, unacknowledged: still ACTIVE, reminders over", s_state == S_ALERT && !s_ring);
+		paged = s_paged_at;
+		ga_page();
+		until_paged(6000u);
+		check("ACTIVE 3 h on: Ga FIRE's page alerts again", s_state == S_BEEPING && s_paged == &PAGES[0][1]
+		      && s_paged_at != paged);
+		APP_PAGER.key(KEY_MENU);
+		run(1000);
+		check("MENU: WAITING", s_state == S_LISTEN_A && !alerting());
+	}
 	APP_PAGER.leave();
 	check("leave: lamp off, PCM closed", !lamp_is && !pcm_on);
 	printf("%u failed\n", bad);

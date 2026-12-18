@@ -12,7 +12,8 @@
  *   detect flag and bits 11:8 the bin. The bin is sticky, so only the flag counts, and the block must sit disabled for
  *   a while between reads: armed on one 500 ms slice, read and disabled on the next. It is armed only once CTC1
  *   has stopped reading tone A: armed while tone A plays, the FD6818 holds tone A's bin (a decoy, 1092.4 for Ln)
- *   for up to 4 s, through most of tone B (3 of 5 pages missed on MURS 1, 2026-12-06).
+ *   for up to 4 s, through most of tone B (3 of 5 pages missed on MURS 1, 2026-12-06). After a retune the counter
+ *   reads bit 15 for ~200 ms whatever is on air, so tone A's end is polled only from SETTLE_MS after it.
  * - CTC1 matches within +/-1.05%: under half a QC2 grid step (1.377%), five times the detector's own error.
  *
  * Three modes per page (FIRE: Ln FIRE and Ga FIRE; TEST: the same pairs on MURS 1 and MURS 2):
@@ -23,15 +24,17 @@
  *   tone A match takes the receiver back (muted) for tone B exactly as WAITING does; no B returns to OPEN.
  * - ACTIVE (green): a page. The alert plays on the MCU's DAC as the app's own sound (FMRX_Pcm*: a full-scale square
  *   wave, ~11 dB over the key beeps; the volume knob is analog, before the amp, so nothing louder exists), then gVfo is
- *   lent the paged frequency alone and the radio given back to its normal squelch, so the voice is heard. The alert
- *   repeats every REMIND_MS for REMIND_FOR_MS unless a carrier is up (never over dispatch), the flashlight strobing
- *   meanwhile; the screen says how long ago until MENU. 0 shows the last HIST_N pages (test pages are not kept).
- *   (Operator, 2026-12-16.)
+ *   lent the paged frequency and the radio given back to its normal squelch, so the voice is heard. From there it
+ *   is OPEN's dual watch, still decoding: another page alerts again, another station's tone A (no B for us) comes back
+ *   to ACTIVE. The alert repeats every REMIND_MS for REMIND_FOR_MS unless a carrier is up (never over dispatch), the
+ *   flashlight strobing meanwhile; the screen says how long ago until MENU. 0 shows the last HIST_N pages (test pages
+ *   are not kept). (Operator, 2026-12-16.)
  * = goes WAITING -> OPEN -> WAITING, and from ACTIVE back to WAITING (MENU too). Test mode, off at power-on: DOWN held
  * 3 s turns it on or off (read from the input feature's down(), since key() only reports a hold at 500 ms; UP+DOWN
  * together scan as no key: one keypad row). With it on, UP / DOWN pick FIRE / TEST and * held 3 s fires a test page;
  * off, only FIRE and no test page.
- * Every tone heard is logged on the cable with its frequency (SERIAL feature). */
+ * Every tone heard is logged on the cable with its frequency (SERIAL feature), and in OPEN and ACTIVE each carrier, on
+ * and off with its length: a missed page then shows whether the watch was held on the other channel. */
 #include "app/apps.h"
 #if APP_PAGER_ENABLE
 #include <stddef.h>
@@ -103,6 +106,7 @@ static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 #define B_WINDOW_MS 4500u              /* tone A is caught part way through 1 s, tone B runs 3 s */
 #define B_AFTER_A_MS 3500u             /* SelCall's window, from the end of tone A: tone B runs 3 s */
 #define A_GONE_POLLS 2u                /* REG_68 off tone A this many polls in a row (HOP_POLL_MS apart) = A ended */
+#define CAR_GONE_MS  1000u             /* a carrier logged off once gone this long (the squelch flickers) */
 #define BEEP_ON_MS  70u
 #define BEEP_GAP_MS 30u
 #define PCM_HZ      8000u              /* FMRX_PcmPut's rate */
@@ -117,12 +121,14 @@ static const char *const PAGE_SUB[2]  = { "LN / GA FIRE", "MURS1 / MURS2" };
 
 enum { S_OPEN, S_LISTEN_A, S_LISTEN_B, S_BEEPING, S_ALERT };   /* OPEN; WAITING = LISTEN_A/B; ACTIVE = BEEPING/ALERT */
 
-static const Pair_t          *s_pair;  /* the frequency tuned; from a page on, the one paged */
+static const Pair_t          *s_pair;  /* the frequency tuned */
+static const Pair_t          *s_paged; /* the pair of the last page: its beeps and name while ACTIVE */
 static const SerialFeature_t *s_se;
 static const InputFeature_t  *s_in;   /* held keys, for the 3 s holds; 0: no holds (nor test mode) */
 static const LightFeature_t  *s_li;   /* the flashlight, for the strobe; 0: no strobe */
 static uint8_t  s_state, s_bin, s_beeps, s_tag, s_page, s_side, s_a_gone;
 static bool     s_sel_armed, s_redraw, s_probing, s_vfo_lent, s_keep_rx_only, s_from_open, s_test, s_hold_done;
+static bool     s_from_alert, s_car;  /* tone B heard for from ACTIVE (back there on no B); a carrier logged on */
 static bool     s_ring, s_pcm, s_lamp, s_view, s_full; /* the alert pattern playing; on the app's PCM; flashlight on; 0's list */
 static uint16_t s_tone_left, s_tone_step, s_tone_ph;   /* samples of this beep still to queue, phase step and phase */
 static uint32_t s_paged_at, s_remind_at;
@@ -141,7 +147,7 @@ static uint32_t s_hold_at;
 static uint16_t s_meas;                /* last reading, 0.1 Hz (logged) */
 static uint16_t s_keep_tone;           /* gVfo as it was before the alert lent it the paged frequency */
 static uint32_t s_keep_freq;
-static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at, s_tuned_at;
+static uint32_t s_next, s_hop_at, s_sel_next, s_b_until, s_beep_at, s_tuned_at, s_car_at, s_car_seen;
 
 static void log_line(const char *t)
 {
@@ -321,7 +327,7 @@ static void arm(void)
 	RADIO_ProbeListen(0);                       /* ... and the speaker off again, the receiver left running */
 	sel_load();
 	s_state = S_LISTEN_A;
-	s_from_open = false;
+	s_from_open = s_from_alert = false;
 	s_meas = 0;
 	s_tag = 0;
 	tune(0);
@@ -339,8 +345,11 @@ static void release(void)
 }
 
 /* OPEN side: the radio's own receive on it, the squelch deciding; DW_SETTLE_MS before its carrier counts */
+static void car_end(void);
+
 static void open_tune(uint8_t side)
 {
+	car_end();
 	s_side = side;
 	s_pair = &PAGES[s_page][side];
 	vfo_lend(s_pair->freq);
@@ -359,7 +368,7 @@ static void open_mode(void)
 	vfo_lend(PAGES[s_page][0].freq);   /* first, so RADIO_ProbeEnd's RADIO_Apply lands on the page */
 	release();
 	s_state = S_OPEN;
-	s_from_open = false;
+	s_from_open = s_from_alert = false;
 	open_tune(0);
 	log_mode("PAGER open ");
 	s_redraw = true;
@@ -368,13 +377,44 @@ static void open_mode(void)
 static void wait_b(void);
 static void log_poll(const char *what, uint16_t raw, uint16_t meas, uint16_t want);
 
-/* a carrier holds the side until it has been gone DW_HANG_MS, as the radio's dual watch; tone A polled meanwhile */
+/* "PAGER car on f=15916500 rssi=190", "PAGER car off f=15916500 ms=4012": which side was held, and for how long */
+static void log_car(bool on)
+{
+	char b[48], *o = b;
+
+	o = put_s(o, on ? "PAGER car on f=" : "PAGER car off f=");
+	o = put_u(o, s_pair->freq);
+	o = put_s(o, on ? " rssi=" : " ms=");
+	o = put_u(o, on ? BK4819_GetRSSI() : s_car_seen - s_car_at);
+	*o++ = '\n';
+	*o = 0;
+	log_line(b);
+}
+
+static void car_end(void)
+{
+	if (!s_car)
+		return;
+	s_car = false;
+	log_car(false);
+}
+
+/* OPEN, and ACTIVE once the wake-up has played: a dual watch on the page's two frequencies, still decoding. A carrier
+ * holds the side until it has been gone DW_HANG_MS, as the radio's dual watch; tone A polled meanwhile. */
 static void open_tick(void)
 {
 	uint32_t now = gAppsUptimeMs;
 
-	if (now - s_tuned_at >= DW_SETTLE_MS && RADIO_Carrier())
+	if (now - s_tuned_at >= DW_SETTLE_MS && RADIO_Carrier()) {
 		s_hop_at = now + DW_HANG_MS;
+		s_car_seen = now;
+		if (!s_car) {
+			s_car = true;
+			s_car_at = now;
+			log_car(true);
+		}
+	} else if (s_car && now - s_car_seen >= CAR_GONE_MS)
+		car_end();
 	if ((int32_t)(now - s_next) >= 0) {
 		uint16_t raw = BK4819_ReadRegister(BK4819_REG_68);
 		uint16_t meas = to_dhz(raw);
@@ -383,6 +423,10 @@ static void open_tick(void)
 		if (matches(meas, s_pair->a)) {    /* tone A: the receiver back, muted, parked here for tone B */
 			s_meas = meas;
 			log_poll("openA", raw, meas, s_pair->a);
+			car_end();
+			if (s_ring)                /* a reminder playing: the probe mutes it anyway */
+				ring_stop();
+			s_from_alert = s_state == S_ALERT;   /* no B: back to ACTIVE, its reminders kept */
 			RADIO_ProbeBegin();
 			s_probing = true;
 			RADIO_ProbeListen(s_pair->freq);
@@ -396,8 +440,25 @@ static void open_tick(void)
 		if (meas)                      /* any other tone: logged too, for the deviation and mis-decode count */
 			log_poll("ctcO", raw, meas, s_pair->a);
 	}
-	if ((int32_t)(now - s_hop_at) >= 0)
+	if (!s_ring && (int32_t)(now - s_hop_at) >= 0)   /* the alert plays out on the side it started on */
 		open_tune(s_side ^ 1u);
+}
+
+/* ACTIVE, or tone B listened for from it: the alert is still up (the strobe, the green screen, MENU to end it) */
+static bool alerting(void)
+{
+	return s_state >= S_BEEPING || (s_state == S_LISTEN_B && s_from_alert);
+}
+
+/* ACTIVE's receive: the radio's own squelch on `side` of the page, the dual watch from there (open_tick) */
+static void alert_watch(uint8_t side)
+{
+	vfo_lend(PAGES[s_page][side].freq);   /* first, so RADIO_ProbeEnd's RADIO_Apply lands on it */
+	release();
+	s_state = S_ALERT;
+	s_from_open = s_from_alert = false;
+	open_tune(side);
+	s_redraw = true;
 }
 
 static void page(char tag)
@@ -406,6 +467,8 @@ static void page(char tag)
 
 	s_tag = (uint8_t)tag;
 	s_state = S_BEEPING;
+	s_paged = s_pair;
+	s_from_alert = false;
 	s_view = false;
 	s_full = true;                     /* off the list, if it was up */
 	s_paged_at = gAppsUptimeMs;
@@ -483,7 +546,11 @@ static void wait_b(void)
 	s_b_until = gAppsUptimeMs + B_WINDOW_MS;
 	if (s_bin != 0xFFu) {              /* tone B is the SelCall block's: armed once tone A has ended */
 		s_a_gone = 0;
-		s_next = gAppsUptimeMs + HOP_POLL_MS;
+		/* not before tune()'s SETTLE_MS: a retune restarts the counter, which reads bit 15 meanwhile, and two such
+		 * polls 50 ms apart "ended" tone A while it played; SelCall armed under it held the decoy (11 of 15 OPEN pages
+		 * on 1092.4 lost, 2026-12-16/17) */
+		if ((int32_t)(s_next - gAppsUptimeMs) < (int32_t)HOP_POLL_MS)
+			s_next = gAppsUptimeMs + HOP_POLL_MS;
 		s_sel_armed = false;
 	} else
 		aim(s_pair->b);
@@ -535,6 +602,10 @@ static void listen_tick(void)
 		log_line("PAGER no B\n");
 		BK4819_WriteRegister(BK4819_REG_24, 0);
 		s_sel_armed = false;
+		if (s_from_alert) {            /* another station's page heard in ACTIVE: ACTIVE again, on that side */
+			alert_watch(s_side);
+			return;
+		}
 		if (s_from_open) {             /* caught in OPEN: back to listening there */
 			open_mode();
 			return;
@@ -619,7 +690,7 @@ static bool ring_tick(void)
 		tone_fill();
 	if ((int32_t)(gAppsUptimeMs - s_beep_at) < 0)
 		return false;
-	hz = s_pair->beep[s_beeps];
+	hz = s_paged->beep[s_beeps];
 	if (hz == END) {
 		if (s_pcm && FMRX_PcmQueued())
 			return false;              /* the last beep still playing */
@@ -639,18 +710,16 @@ static bool ring_tick(void)
 	return false;
 }
 
-/* The wake-up, then the radio's own squelch for the voice, on the frequency that was paged: gVfo is lent it until
- * MENU re-arms. */
+/* The wake-up, then the radio's own squelch for the voice, on the frequency that was paged first: gVfo is lent the
+ * page's frequencies until MENU re-arms. ACTIVE keeps decoding both (another page alerts again): deaf until MENU, it
+ * lost 4 pages in 3 h after one alert (2026-12-18). */
 static void beep_tick(void)
 {
 	if (!ring_tick())
 		return;
-	vfo_lend(s_pair->freq);            /* the paged frequency alone */
-	release();                         /* back to RADIO_Apply: normal squelch, the speaker opens on a signal */
-	s_state = S_ALERT;
+	alert_watch((uint8_t)(s_paged - PAGES[s_page]));
 	s_remind_at = gAppsUptimeMs + REMIND_MS;
-	log_freq("audio open", s_pair->freq);
-	s_redraw = true;
+	log_freq("audio open", s_paged->freq);
 }
 
 /* ACTIVE: the alert again every REMIND_MS for REMIND_FOR_MS, never over a carrier (that one is skipped), and the
@@ -752,10 +821,10 @@ static void draw_id(void)
  * WAITING grey, OPEN blue, ACTIVE green; UP / DOWN switch the page. */
 static void draw(bool full)
 {
-	bool active = s_state >= S_BEEPING;
+	bool active = alerting();
 	bool open = s_state == S_OPEN || (s_state == S_LISTEN_B && s_from_open);
 	uint16_t col = active ? COLOR_RX : open ? COLOR_ACCENT : COLOR_DIM;
-	const char *sub = active ? s_pair->name : PAGE_SUB[s_page];
+	const char *sub = active ? s_paged->name : PAGE_SUB[s_page];
 	const char *mode = active ? "ACTIVE" : open ? "OPEN" : "WAITING";
 	bool tm = s_test && !(s_tag == 'T' && active) && s_state != S_LISTEN_B;   /* the note is TEST MODE, in yellow */
 	const char *note = s_tag == 'T' && active ? "* TEST PAGE" : s_state == S_LISTEN_B ? "TONE A HEARD"
@@ -864,7 +933,7 @@ static AppsResult_t key(KEY_Code_t k)
 	if (k == KEY_ACT_EXIT)
 		return PAGER_ONLY || LAUNCHER ? APPS_STAY : APPS_EXIT;   /* left only through the app list (MENU 3 s) */
 	if (k == KEY_EQUALS) {             /* WAITING -> OPEN -> WAITING; ACTIVE -> WAITING, as MENU */
-		if (s_state == S_LISTEN_A || s_state == S_LISTEN_B)
+		if ((s_state == S_LISTEN_A || s_state == S_LISTEN_B) && !alerting())
 			open_mode();
 		else {
 			if (s_state == S_BEEPING)
@@ -873,7 +942,7 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		return APPS_STAY;
 	}
-	if (s_test && (k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_state != S_BEEPING && s_state != S_ALERT) {
+	if (s_test && (k == KEY_ACT_UP || k == KEY_ACT_DOWN) && !alerting()) {
 		uint8_t want = k == KEY_ACT_DOWN;   /* UP FIRE, DOWN TEST */
 		if (want != s_page) {
 			s_page = want;
@@ -884,7 +953,7 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		return APPS_STAY;
 	}
-	if (k == KEY_MENU && (s_state == S_ALERT || s_state == S_BEEPING)) {
+	if (k == KEY_MENU && alerting()) {
 		if (s_state == S_BEEPING)
 			detectors_off();
 		log_line("PAGER ack\n");
@@ -900,7 +969,7 @@ static void hold_act(uint8_t k)
 		s_test = !s_test;
 		log_line(s_test ? "PAGER test on\n" : "PAGER test off\n");
 		RADIO_Beep(s_test ? BEEP_HI : BEEP_LO, 150u);
-		if (!s_test && s_page && s_state != S_BEEPING && s_state != S_ALERT) {
+		if (!s_test && s_page && !alerting()) {
 			if (s_state == S_OPEN)
 				open_mode();           /* back to FIRE (s_page = 0 there) */
 			else
@@ -937,16 +1006,18 @@ static AppsResult_t tick(bool full)
 		open_tick();
 	else if (s_state == S_BEEPING)
 		beep_tick();
-	else
+	else {
 		alert_tick();
-	if (s_state >= S_BEEPING) {         /* the flashlight strobes while the alert repeats */
+		open_tick();
+	}
+	if (alerting()) {                  /* the flashlight strobes while the alert repeats */
 		uint32_t d = gAppsUptimeMs - s_paged_at;
 		lamp(d < REMIND_FOR_MS && d % STROBE_MS < STROBE_ON_MS);
 	}
 	hist_check();
-	if (s_state >= S_BEEPING || s_hist_n) {   /* an age on screen: redrawn when its text changes */
+	if (alerting() || s_hist_n) {      /* an age on screen: redrawn when its text changes */
 		char a[8];
-		if (age(a, gAppsUptimeMs - (s_state >= S_BEEPING && !s_view ? s_paged_at : s_hist_at[0])) != s_age_shown)
+		if (age(a, gAppsUptimeMs - (alerting() && !s_view ? s_paged_at : s_hist_at[0])) != s_age_shown)
 			s_redraw = true;
 	}
 	if (full || s_full || s_redraw) {
