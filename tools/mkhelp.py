@@ -166,6 +166,7 @@ tr.k:nth-child(even) td, tr.f:nth-child(even) td { background: #ececec; }
 td.key { width: 43%; white-space: nowrap; }
 kbd { font: bold 6.4pt/1 Menlo, Consolas, monospace; border: 0.6pt solid #111; border-radius: 2pt;
       padding: 0.5pt 1.6pt; background: #fff; }
+kbd.lamp { color: #1565c0; border-color: #1565c0; }
 td.mhz { font: bold 7pt/1.18 Menlo, Consolas, monospace; white-space: nowrap; }
 td.num { font: 6.7pt/1.18 Menlo, Consolas, monospace; white-space: nowrap; }
 tr.sep td { border-top: 0.6pt solid #999; padding: 0; height: 0; }
@@ -180,7 +181,8 @@ COLORS = {'KEYS': '#111111', 'APPS': '#4a4a4a', 'PAGER': '#b3261e', 'RADIO': '#1
 LAYOUT = [[['KEYS', 'APPS', 'HELP'], ['PAGER', 'RADIO']], [['EMERGENCY'], ['WEATHER', 'FM RADIO']]]
 KEEP = {'PTT', 'PIN', 'TX', 'RDS', 'MHZ', 'HZ', 'LN', 'GA', 'MURS', 'GMRS', 'FRS', 'FM', 'NOAA', 'OK', 'A/B', 'F',
         '#NN', 'PAGER', 'RADIO', 'EMERGENCY', 'WEATHER', 'HELP', 'APPS', 'MENU', 'EXIT', 'LAMP', 'TST', 'CTCSS',
-        'DCS'}
+        'DCS', 'UP/DN'}
+TITLE = {'CROUSE', 'FIRE', 'TONE'}             # names on the card: "LN Crouse Tone", "GA Fire Tone"
 
 
 def keycaps(key):
@@ -193,7 +195,7 @@ def keycaps(key):
         elif p == 'TAP':
             out.append('tap')
         else:
-            out.append('<kbd>%s</kbd>' % html.escape(p))
+            out.append('<kbd%s>%s</kbd>' % (' class="lamp"' if p == '[-]' else '', html.escape(p)))
     return ' '.join(out)
 
 
@@ -202,7 +204,9 @@ def nice(s):
     words, start = [], True
     for w in s.split(' '):
         bare = w.strip('.,:;()+=')
-        if bare in KEEP or any(c.isdigit() for c in bare) or len(bare) <= 1:
+        if bare in TITLE:
+            w = w[:1] + w[1:].lower()
+        elif bare in KEEP or any(c.isdigit() for c in bare) or len(bare) <= 1:
             w = w.replace('MHZ', 'MHz').replace('HZ', 'Hz').replace('TST', 'test')
         else:
             w = w.lower()
@@ -268,7 +272,7 @@ def card(topics, label='', title='UV-5R MINI'):
              % (html.escape(title), html.escape(label or ('Radio #____' if i == 0 else 'Back')))]
         for col in side:
             p.append('<div class="col">%s</div>' % ''.join(section(*by[n]) for n in col if n in by))
-        p.append('</div><footer>Hold <b>MENU</b> 3 s: app list &middot; Hold <b>LAMP</b>: keys on this screen &middot; '
+        p.append('</div><footer>Hold <b>MENU</b> 3 s: app list &middot; Hold <kbd class="lamp">[-]</kbd>: keys on this screen &middot; '
                  '<b>HELP</b> app: all of this card</footer></div>')
         panels.append(''.join(p))
     strip = '<div class="strip">%s</div>' % ''.join(panels)

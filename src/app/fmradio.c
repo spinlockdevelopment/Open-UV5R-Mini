@@ -3,7 +3,8 @@
  * library from the public SDK.
  *
  * Keys: UP/DOWN 200 kHz, US channels only (us_channel); digits type a frequency ("1015" = 101.5, "885" = 88.5;
- * MENU takes it early); = searches up to the next station; * and # volume; EXIT goes back. PTT closes it (the BK4819
+ * MENU takes it early); = searches up to the next station; UP/DOWN held: volume (operator, 2026-12-19: * and F+UP
+ * were odd), so a tap tunes when let go; EXIT goes back. PTT closes it (the BK4819
  * has the speaker again) as for the other apps. The BK4819's receiver is held quiet while FM plays (RADIO_Probe*).
  *
  * It does not start by itself (Sean's first try, 2026-11-24, restarted the radio during the start): the screen first
@@ -19,11 +20,14 @@
  * 1 kHz tone, a Morse ID), * and # the power (0-3), tuning as when listening; it stops by itself after 15 minutes.
  * The output is the MCU's PB11 with no antenna: range of a few metres, the low-power unlicensed kind. */
 #include "app/apps.h"
+#include <stddef.h>
 #if APP_FM_ENABLE
 #include "app/app.h"
 #include "app/bcast.h"
 #include "app/fmdiag.h"
 #include "app/keys.h"
+#include "app/input.h"
+#include "module/feature.h"
 #include "platform/jl_sdk/fmrx.h"
 #if APP_FMTX_ENABLE
 #include "platform/jl_sdk/fmtx.h"
@@ -77,6 +81,11 @@ static uint8_t  s_rt_len, s_rt_off;      /* RDS radio text: its length, where th
 static uint16_t s_rt_ms;
 static bool     s_rds_view;              /* A/B: all of RDS instead of the FM screen */
 static UiRds_t  s_r;
+static const InputFeature_t *s_in;      /* held keys: UP/DOWN held is the volume; 0: UP/DOWN tune at once, no volume */
+static uint8_t  s_hold_k = KEY_INVALID; /* UP or DOWN down now, its tune waiting for the let-go */
+static uint32_t s_hold_at;
+static bool     s_hold_vol;              /* held past VOL_HOLD_MS: the volume, no tune on the let-go */
+#define VOL_HOLD_MS 500u                 /* the system repeats UP/DOWN from 0.5 s, 10 a second: one step each */
 
 static void draw(bool full);
 
@@ -124,7 +133,7 @@ static void say(const char *t, bool warn)
 
 static void hint(void)
 {
-	copy(s_f.bottom, s_seek ? "SEARCHING..." : "=SEEK A/B RDS * F+UP", sizeof s_f.bottom);
+	copy(s_f.bottom, s_seek ? "SEARCHING..." : "=SEEK HOLD UP/DN=VOL", sizeof s_f.bottom);
 	s_f.bottom_warn = false;
 }
 
@@ -357,7 +366,7 @@ static void start(uint32_t mode)
 	if (!s_ok)
 		say(FMRX_TooFast() ? "FM CLOCK WRONG: OFF" : "FM DID NOT START", true);
 	else if (!(mode & FMRX_RX))
-		copy(s_f.bottom, "1KHZ TONE VOL * F+UP", sizeof s_f.bottom);
+		copy(s_f.bottom, "1KHZ TONE HOLD UP/DN", sizeof s_f.bottom);
 	else
 		hint();
 	draw(false);
@@ -482,6 +491,10 @@ static void enter(void)
 		s_khz = us_channel(APP_FmKhz()); /* where it was last (saved with the settings), on a US channel */
 	if (APP_FmVolume() <= 15u)
 		s_vol = APP_FmVolume();
+	s_in = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
+	if (s_in && s_in->size < (uint16_t)(offsetof(InputFeature_t, down) + sizeof(s_in->down)))
+		s_in = 0;
+	s_hold_k = KEY_INVALID;
 	s_typed = 0;
 	s_seek = false;
 	s_ms = 0;
@@ -583,7 +596,21 @@ static AppsResult_t key(KEY_Code_t k)
 		hint();
 	} else if (k == KEY_ACT_EXIT)
 		return APPS_EXIT;
-	else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
+	else if ((k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_in && !APP_FMTX_ON()) {
+		if (k != s_hold_k) {             /* the press: tuned on the let-go (tick), unless held */
+			s_hold_k = k;
+			s_hold_at = gAppsUptimeMs;
+			s_hold_vol = false;
+		} else if (gAppsUptimeMs - s_hold_at >= VOL_HOLD_MS) {   /* a repeat while held: the volume */
+			s_hold_vol = true;
+			if (k == KEY_ACT_DOWN && s_vol > 0)
+				s_vol--;
+			else if (k == KEY_ACT_UP && s_vol < 15)
+				s_vol++;
+			s_f.vol = s_vol;
+			FMRX_SetVolume(s_vol);
+		}
+	} else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
 		s_seek = false;
 		tune(k == KEY_ACT_UP ? s_khz + FM_SEEK_STEP : s_khz - FM_SEEK_STEP);
 		hint();
@@ -591,13 +618,6 @@ static AppsResult_t key(KEY_Code_t k)
 		s_seek = !s_seek;
 		s_seek_from = s_khz;
 		hint();
-	} else if (k == KEY_STAR || k == KEY_HASH) {
-		if (k == KEY_STAR && s_vol > 0)
-			s_vol--;
-		else if (k == KEY_HASH && s_vol < 15)
-			s_vol++;
-		s_f.vol = s_vol;
-		FMRX_SetVolume(s_vol);
 	}
 	draw(false);
 	return APPS_STAY;
@@ -644,6 +664,15 @@ static AppsResult_t tick(bool full)
 #endif
 	if (s_ok && !(s_mode & FMRX_RX))
 		FMRX_ToneFill();
+	if (s_hold_k != KEY_INVALID && !(s_in->down() & INPUT_BIT(s_hold_k))) {   /* UP/DOWN let go */
+		if (!s_hold_vol) {               /* a tap: one step */
+			s_seek = false;
+			tune(s_hold_k == KEY_ACT_UP ? s_khz + FM_SEEK_STEP : s_khz - FM_SEEK_STEP);
+			hint();
+			draw(false);
+		}
+		s_hold_k = KEY_INVALID;
+	}
 	if (s_ok && s_seek) {                /* one step a tick, stop on a station or after the whole band */
 		uint32_t f = us_channel(s_khz + FM_SEEK_STEP);
 		s_khz = f;
@@ -688,5 +717,5 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-const AppDef_t APP_FM = { "FM RADIO", enter, key, tick, leave, false, false, "UP/DN   TUNE\n0-9     FREQUENCY\n=       SEEK ON/OFF\n" APP_FMTX_HELP "* F+DN  VOLUME -\nF+UP    VOLUME +\nA/B     RDS PAGE\nEXIT    LEAVE", 0 };
+const AppDef_t APP_FM = { "FM RADIO", enter, key, tick, leave, false, false, "UP/DN   TUNE\n0-9     FREQUENCY\n=       SEEK ON/OFF\n" APP_FMTX_HELP "UP/DN 1S VOLUME\nA/B     RDS PAGE\nEXIT    LEAVE", 0 };
 #endif

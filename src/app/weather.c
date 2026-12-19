@@ -2,7 +2,7 @@
  * only. Opens on the strongest one; the receiver is held by RADIO_Probe*, the audio always on (no squelch: the
  * stations send all the time). The 1050 Hz alert tone is not listened for.
  *
- * Keys: 1-7 a channel (162.400 to 162.550), UP / DOWN the next one, * the strongest again, EXIT back. PTT leaves and transmits on the
+ * Keys: 1-7 the channel WX1-WX7, UP / DOWN the next one, * the strongest again, EXIT back. PTT leaves and transmits on the
  * selected side as ever. */
 #include "app/apps.h"
 #if APP_WEATHER_ENABLE
@@ -16,11 +16,10 @@
 #include "ui/status.h"
 #include "ui/theme.h"
 
-/* in frequency order, 25 kHz apart (weather.gov/nwr: 162.400-162.550 MHz), so UP / DOWN and 1-7 step through the band;
- * WX is the usual channel number (WX1 162.550, WX2 162.400, WX3 162.475, ...) */
+/* in WX channel order, so key 1 is WX1 (operator, 2026-12-19; weather.gov/nwr: WX1 162.550, WX2 162.400, WX3
+ * 162.475, WX4 162.425, WX5 162.450, WX6 162.500, WX7 162.525); UP / DOWN step WX1-WX7 */
 #define NCH 7
-static const uint32_t FREQ[NCH] = { 16240000u, 16242500u, 16245000u, 16247500u, 16250000u, 16252500u, 16255000u };
-static const char     WX[NCH]   = { '2', '4', '5', '3', '6', '7', '1' };
+static const uint32_t FREQ[NCH] = { 16255000u, 16240000u, 16247500u, 16242500u, 16245000u, 16250000u, 16252500u };
 
 static uint8_t  s_ch;
 static uint16_t s_level, s_ms;
@@ -38,7 +37,7 @@ static void draw(bool full)
 	}
 	b[0] = 'W';
 	b[1] = 'X';
-	b[2] = WX[s_ch];
+	b[2] = (char)('1' + s_ch);
 	b[3] = 0;
 	UI_PrintString(b, 46, 20, COLOR_ACCENT, COLOR_BG, 2);
 	UI_FormatFreq(b, FREQ[s_ch]);

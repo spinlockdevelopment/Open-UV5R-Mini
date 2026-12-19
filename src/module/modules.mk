@@ -7,7 +7,7 @@ MODULE_SRC += src/app/weather.c
 ifneq ($(ENABLE_APP_WEATHER),0)
 MODULE_LIST += weather
 endif
-$(BUILD)/mod/weather.elf: MOD_ARGS := --defsym=APP_DEF=APP_WEATHER --defsym=APP_AT=0x01E39000 --defsym=APP_UNITS=1 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=1 --defsym=APP_FLAGS=4 --defsym=APP_VER=0x0102
+$(BUILD)/mod/weather.elf: MOD_ARGS := --defsym=APP_DEF=APP_WEATHER --defsym=APP_AT=0x01E39000 --defsym=APP_UNITS=1 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=1 --defsym=APP_FLAGS=4 --defsym=APP_VER=0x0103
 $(BUILD)/mod/weather.elf: $(BUILD)/src/app/weather.o
 MOD_OBJ_weather := $(BUILD)/src/app/weather.o
 
@@ -23,7 +23,7 @@ MODULE_SRC += src/app/fmradio.c
 ifneq ($(ENABLE_APP_FM),0)
 MODULE_LIST += fmradio
 endif
-$(BUILD)/mod/fmradio.elf: MOD_ARGS := --defsym=APP_DEF=APP_FM --defsym=APP_AT=0x01E50000 --defsym=APP_UNITS=4 --defsym=APP_RAM=0x0002B0C0 --defsym=APP_RAM_LEN=512 --defsym=APP_ID=0 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0201
+$(BUILD)/mod/fmradio.elf: MOD_ARGS := --defsym=APP_DEF=APP_FM --defsym=APP_AT=0x01E50000 --defsym=APP_UNITS=4 --defsym=APP_RAM=0x0002B0C0 --defsym=APP_RAM_LEN=512 --defsym=APP_ID=0 --defsym=APP_FLAGS=0 --defsym=APP_VER=0x0202
 $(BUILD)/mod/fmradio.elf: $(BUILD)/src/app/fmradio.o
 MOD_OBJ_fmradio := $(BUILD)/src/app/fmradio.o
 
@@ -47,7 +47,7 @@ MODULE_SRC += src/app/help.c
 ifneq ($(ENABLE_APP_HELP),0)
 MODULE_LIST += help
 endif
-$(BUILD)/mod/help.elf: MOD_ARGS := --defsym=APP_DEF=APP_HELP --defsym=APP_AT=0x01E49000 --defsym=APP_UNITS=4 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=45 --defsym=APP_FLAGS=4 --defsym=APP_VER=0x0103
+$(BUILD)/mod/help.elf: MOD_ARGS := --defsym=APP_DEF=APP_HELP --defsym=APP_AT=0x01E49000 --defsym=APP_UNITS=4 --defsym=APP_RAM=0x0002A900 --defsym=APP_RAM_LEN=1536 --defsym=APP_ID=45 --defsym=APP_FLAGS=4 --defsym=APP_VER=0x0104
 $(BUILD)/mod/help.elf: $(BUILD)/src/app/help.o
 MOD_OBJ_help := $(BUILD)/src/app/help.o
 
