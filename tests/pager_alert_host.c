@@ -316,9 +316,9 @@ int main(int argc, char **argv)
 	run(1000);
 	check("MENU: acknowledged, OPEN on the page's channels", s_state == S_OPEN && !alerting() && !lamp_is);
 	dump(dir, "pager_open_ack");
-	APP_PAGER.key(KEY_EQUALS);
+	APP_PAGER.key(KEY_MENU);
 	run(1000);
-	check("= again: WAITING, radio given back", s_state == S_LISTEN_A && !s_vfo_lent);
+	check("MENU again: WAITING, radio given back", s_state == S_LISTEN_A && !s_vfo_lent);
 	dump(dir, "pager_waiting_last");
 
 	/* a test page: the whole alert, but not remembered */
@@ -337,6 +337,16 @@ int main(int argc, char **argv)
 	APP_PAGER.key(KEY_EQUALS);
 	check("= in the wake-up: lamp off, no more beeps, OPEN", !lamp_is && !s_ring && s_state == S_OPEN);
 	APP_PAGER.key(KEY_EQUALS);
+	check("= again: WAITING", s_state == S_LISTEN_A);
+	/* a FIRE page with test mode on (every bench page on MURS): the note is TEST MODE, no age shown */
+	ga_page();
+	until_paged(6000u);
+	fills = 0;
+	run(60000);
+	printf("  screen fills in 1 min ACTIVE, test mode on: %u\n", (unsigned)fills);
+	check("ACTIVE in test mode: no redraw every tick (2.6 flickered here)", fills < 30u);
+	APP_PAGER.key(KEY_MENU);
+	APP_PAGER.key(KEY_MENU);
 	s_test = false;
 	APP_PAGER.key(KEY_EXIT);
 	run(1000);

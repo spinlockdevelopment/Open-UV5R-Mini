@@ -22,15 +22,15 @@
  * - OPEN (blue): a dual watch on the two frequencies, the radio's own squelch, gVfo lent, and still decoding: after
  *   each retune (RADIO_Apply turns CTC1 off) CTC1 is aimed at that side's tone A and REG_68 polled as in WAITING. A
  *   tone A match takes the receiver back (muted) for tone B exactly as WAITING does; no B returns to OPEN.
- * - ACTIVE (green): a page. The alert beeps are the key beeps (RADIO_Beep; 2.4's square wave on FMRX_Pcm* sounded
- *   wrong and was no louder: the volume knob sets both), then gVfo is
+ * - ACTIVE (green): a page. The alert beeps are the key beeps (RADIO_Beep): 2.4's full-scale square wave on
+ *   FMRX_Pcm* was ~11 dB louder but sounded wrong, and the knob still set its level (operator, 2026-12-18). Then gVfo is
  *   lent the paged frequency and the radio given back to its normal squelch, so the voice is heard. From there it
  *   is OPEN's dual watch, still decoding: another page alerts again, another station's tone A (no B for us) comes back
  *   to ACTIVE. The alert repeats every REMIND_MS for REMIND_FOR_MS unless a carrier is up (never over dispatch), the
  *   flashlight strobing meanwhile; the screen says how long ago until MENU. 0 shows the last HIST_N pages (test pages
  *   are not kept). (Operator, 2026-12-16.)
  * = goes WAITING -> OPEN -> WAITING; from ACTIVE, = or MENU acknowledges the page and goes to OPEN (operator,
- * 2026-12-18), so the channel stays heard. Test mode, off at power-on: DOWN held
+ * 2026-12-18), so the channel stays heard; = or MENU there again: WAITING. Test mode, off at power-on: DOWN held
  * 3 s turns it on or off (read from the input feature's down(), since key() only reports a hold at 500 ms; UP+DOWN
  * together scan as no key: one keypad row). With it on, UP / DOWN pick FIRE / TEST and * held 3 s fires a test page;
  * off, only FIRE and no test page.
@@ -903,6 +903,10 @@ static AppsResult_t key(KEY_Code_t k)
 	if ((k == KEY_EQUALS || k == KEY_MENU) && alerting()) {   /* acknowledged: to OPEN, the channel heard */
 		log_line("PAGER ack\n");
 		ack();
+		return APPS_STAY;
+	}
+	if (k == KEY_MENU && s_state == S_OPEN) {   /* after an acknowledged page: MENU again, as =, to WAITING */
+		arm();
 		return APPS_STAY;
 	}
 	if (k == KEY_EQUALS) {             /* WAITING -> OPEN -> WAITING */
