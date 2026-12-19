@@ -133,13 +133,15 @@ int main(void)
 	press(KEY_ACT_DOWN, 150);
 	check("DOWN tapped: 200 kHz down", s_khz == 100700u && tuned == 100700u);
 
-	press(KEY_ACT_UP, 1000);               /* repeats at 500 .. 900 ms: 5 */
-	check("UP held 1 s: volume +5, no retune", volume == 15 && s_khz == 100700u && tuned == 100700u);
-	press(KEY_ACT_UP, 1000);
+	press(KEY_ACT_UP, 1000);               /* 5 repeats (500 .. 900 ms), one step: at 0.5 s */
+	check("UP held 1 s: volume +1, no retune", volume == 11 && s_khz == 100700u && tuned == 100700u);
+	press(KEY_ACT_UP, 3000);               /* steps at 0.5, 1.5, 2.5 s */
+	check("UP held 3 s: one step a second (+3)", volume == 14 && s_khz == 100700u);
+	press(KEY_ACT_UP, 3000);
 	check("volume stops at 15", volume == 15);
-	press(KEY_ACT_DOWN, 1500);             /* 10 repeats */
-	check("DOWN held 1.5 s: volume -10, no retune", volume == 5 && s_khz == 100700u);
-	press(KEY_ACT_DOWN, 2000);
+	press(KEY_ACT_DOWN, 6000);             /* 0.5 .. 5.5 s: 6 steps */
+	check("DOWN held 6 s: volume -6, no retune", volume == 9 && s_khz == 100700u);
+	press(KEY_ACT_DOWN, 12000);
 	check("volume stops at 0", volume == 0);
 	check("the screen's volume follows", s_f.vol == 0);
 

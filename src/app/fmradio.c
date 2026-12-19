@@ -85,7 +85,9 @@ static const InputFeature_t *s_in;      /* held keys: UP/DOWN held is the volume
 static uint8_t  s_hold_k = KEY_INVALID; /* UP or DOWN down now, its tune waiting for the let-go */
 static uint32_t s_hold_at;
 static bool     s_hold_vol;              /* held past VOL_HOLD_MS: the volume, no tune on the let-go */
-#define VOL_HOLD_MS 500u                 /* the system repeats UP/DOWN from 0.5 s, 10 a second: one step each */
+#define VOL_HOLD_MS 500u                 /* held this long: the first volume step (the system repeats UP/DOWN from 0.5 s) */
+#define VOL_STEP_MS 1000u                /* then one step a second, not one a repeat (10 a second was far too fast,
+                                         * operator, 2026-12-19) */
 
 static void draw(bool full);
 
@@ -601,8 +603,9 @@ static AppsResult_t key(KEY_Code_t k)
 			s_hold_k = k;
 			s_hold_at = gAppsUptimeMs;
 			s_hold_vol = false;
-		} else if (gAppsUptimeMs - s_hold_at >= VOL_HOLD_MS) {   /* a repeat while held: the volume */
+		} else if ((int32_t)(gAppsUptimeMs - s_hold_at) >= (int32_t)VOL_HOLD_MS) {   /* a repeat, held: the volume */
 			s_hold_vol = true;
+			s_hold_at = gAppsUptimeMs + VOL_STEP_MS - VOL_HOLD_MS;   /* the next step a second on */
 			if (k == KEY_ACT_DOWN && s_vol > 0)
 				s_vol--;
 			else if (k == KEY_ACT_UP && s_vol < 15)
