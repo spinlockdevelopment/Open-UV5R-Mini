@@ -37,7 +37,7 @@ c FM RADIO AND HELP.
 
 [PAGER] Two-tone fire pager, receive only
 k =       | WAITING/OPEN
-k MENU    | OK, RE-ARM
+k MENU, = | OK, TO OPEN
 k DOWN 3S | TEST MODE
 k UP/DN   | PAGE (TEST)
 k * 3S    | TEST PAGE
